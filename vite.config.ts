@@ -4,6 +4,13 @@ import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
   base: '/obelisk-comics/',
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: { groups: [{ name: 'supabase', test: /node_modules[\\/]@supabase[\\/]/, minSize: 40_000 }] },
+      },
+    },
+  },
   plugins: [
     react(),
     VitePWA({

@@ -206,6 +206,90 @@ h2 {
 .settings-metrics dt { color: var(--muted); }
 .settings-metrics dd { margin: 0; font-weight: 600; }
 
+.account-address, #account-code-hint { overflow-wrap: anywhere; }
+.account-page { grid-template-rows: auto 1fr; }
+.account-header { justify-content: start; gap: 12px; }
+.account-header .icon-button { flex: none; }
+.account-header h1 { flex: 1; min-width: 0; }
+.account-content { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+.account-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.account-form {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--surface);
+}
+.account-form p, .account-error, .account-status { margin: 0; }
+.account-field { display: grid; gap: 6px; font-size: 0.875rem; font-weight: 600; }
+.account-field input {
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1px solid var(--control-border);
+  border-radius: 12px;
+  background: var(--background);
+  color: var(--text);
+  font: 400 1rem Inter, system-ui, sans-serif;
+}
+.account-field input:focus-visible, .otp-field:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.account-password { position: relative; }
+.account-password input { padding-right: 52px; }
+.account-password button {
+  position: absolute;
+  inset: 2px 2px auto auto;
+  border-color: transparent;
+  background: transparent;
+}
+.account-link {
+  min-height: 44px;
+  justify-self: start;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--accent);
+  font-size: 0.875rem;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.account-link:disabled { color: var(--muted); }
+.account-skip { align-self: flex-start; }
+.account-error { color: #ffab94; }
+.account-status { color: var(--muted); font-size: 0.875rem; }
+.account-status:empty { position: absolute; }
+.otp-field {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  border-radius: 10px;
+}
+.otp-field span {
+  display: grid;
+  min-height: 48px;
+  place-items: center;
+  border: 1px solid var(--control-border);
+  border-radius: 10px;
+  background: var(--background);
+  font-weight: 600;
+}
+.otp-field input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  opacity: 0;
+  font-size: 1rem;
+}
+
 .import-status:empty {
   display: none;
 }

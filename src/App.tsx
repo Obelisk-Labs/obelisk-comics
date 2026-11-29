@@ -1,11 +1,13 @@
 import { liveQuery } from 'dexie'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ChangeEvent } from 'react'
+import { AccountPage } from './AccountPage'
 import { UpdateNotice, useAppUpdate } from './AppUpdate'
 import { ComicMenu } from './ComicMenu'
 import { ComicButton, ComicProgress, ComicTile, Cover } from './ComicTile'
 import { clearLibrary, listComics, type Comic } from './db'
 import { Icon } from './Icon'
 import { importComics } from './importComics'
+import { supabase } from './lib/supabase'
 import { Reader } from './Reader'
 import { Settings } from './Settings'
 
@@ -76,6 +78,7 @@ export function App() {
   const hash = useSyncExternalStore(subscribeToRoute, () => window.location.hash)
   const readingId = readRoute(hash)
   const settingsPage = hash === '#/settings'
+  const accountPage = supabase && hash === '#/account'
   const [menu, setMenu] = useState<Comic>()
   const [safariNotice, setSafariNotice] = useState(isSafariTab)
   const [searchOpen, setSearchOpen] = useState(false)
@@ -85,7 +88,8 @@ export function App() {
   const searchButton = useRef<HTMLButtonElement>(null)
   const composing = useRef(false)
   const heading = useRef<HTMLHeadingElement>(null)
-  const previousTab = useRef(settingsPage)
+  const page = accountPage ? 'account' : settingsPage ? 'settings' : 'library'
+  const previousPage = useRef(page)
   const update = useAppUpdate()
   const updatesBlocked = !!progress || clearing
 
@@ -99,19 +103,23 @@ export function App() {
 
   useLayoutEffect(() => {
     if (readingId) return
-    if (visit.current && !settingsPage) {
+    if (page === 'account') {
+      previousPage.current = page
+      return
+    }
+    if (visit.current && page === 'library') {
       const { triggerId, scrollY } = visit.current
       visit.current = null
       const trigger = document.getElementById(triggerId) ?? addButton.current
       trigger?.focus({ preventScroll: true })
       window.scrollTo(0, scrollY)
-    } else if (settingsPage !== previousTab.current) {
+    } else if (page !== previousPage.current) {
       visit.current = null
       heading.current?.focus({ preventScroll: true })
       window.scrollTo(0, 0)
     }
-    previousTab.current = settingsPage
-  }, [readingId, settingsPage])
+    previousPage.current = page
+  }, [readingId, page])
 
   useLayoutEffect(() => {
     if (searchOpen) searchInput.current?.focus()
@@ -185,6 +193,8 @@ export function App() {
       <button className="pill" type="button" onClick={backToLibrary}>В библиотеку</button>
     </main>
   }
+
+  if (accountPage && supabase) return <AccountPage auth={supabase.auth} />
 
   const normalizedQuery = normalizeTitle(query)
   const visibleComics = comics?.filter(comic => (

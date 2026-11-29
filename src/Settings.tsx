@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { version } from '../package.json'
+import { AccountSettings } from './AccountSettings'
+import { supabase } from './lib/supabase'
 
 const units = ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ']
 const formatSize = new Intl.NumberFormat('ru', { maximumFractionDigits: 1 })
@@ -65,6 +67,7 @@ export function Settings({ notices, comicCount, importing, clearing, restarting,
 
   return <main className="library settings-view" aria-labelledby="settings-title">
     {notices}
+    {supabase && <AccountSettings auth={supabase.auth} />}
     <section className="settings-card" aria-labelledby="storage-heading">
       <h2 id="storage-heading" ref={storageHeading} tabIndex={-1}>Хранилище</h2>
       <dl className="settings-metrics">

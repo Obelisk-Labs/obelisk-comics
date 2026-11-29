@@ -23,6 +23,22 @@ npm run dev
 
 После публикации адрес появится в **Settings → Pages**. Для репозитория `obelisk-comics` он имеет вид `https://<владелец>.github.io/obelisk-comics/`. Если имя репозитория другое, измените `base` в `vite.config.ts`.
 
+## Аккаунты Supabase
+
+Аккаунт необязателен. Без настроек Supabase раздел «Аккаунт» скрыт. Комиксы и прогресс хранятся на устройстве, в том числе после выхода из аккаунта.
+
+1. В Supabase откройте **Authentication → Sign In / Providers → Email**. Включите **Email**, регистрацию новых пользователей и **Confirm email**. Установите минимальную длину пароля 8 символов и длину email OTP 6 цифр. [Настройки Auth по email](https://supabase.com/docs/guides/auth/passwords)
+2. В **Authentication → Email Templates** измените письма **Confirm sign up** и **Reset password**. В каждом оставьте код `{{ .Token }}` и уберите ссылки, включая `{{ .ConfirmationURL }}`. Тело письма может выглядеть так. [Шаблоны писем Supabase](https://supabase.com/docs/guides/auth/auth-email-templates)
+
+   ```html
+   <p>Введите этот код в приложении «Комиксы».</p>
+   <p><strong>{{ .Token }}</strong></p>
+   ```
+
+3. Для доставки писем за пределы команды проекта подключите свой SMTP в разделе **Authentication**. Встроенная отправка доступна только членам команды проекта. [Настройка SMTP](https://supabase.com/docs/guides/auth/auth-smtp)
+4. Скопируйте `.env.example` в `.env`. Укажите URL проекта в `VITE_SUPABASE_URL`, а публичный ключ `anon` или `publishable` в `VITE_SUPABASE_ANON_KEY`. Эти значения попадают в браузер. [Ключи проекта Supabase](https://supabase.com/docs/guides/api/api-keys)
+5. Для GitHub Pages добавьте обе переменные с теми же именами в **Settings → Secrets and variables → Actions → Repository secrets** и запустите workflow заново. Для локальной разработки перезапустите Vite после изменения `.env`.
+
 ## Установка на iPhone
 
 1. Откройте опубликованный HTTPS-адрес в Safari на iPhone.
