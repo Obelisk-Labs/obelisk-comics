@@ -219,6 +219,7 @@ h2 {
 .account-header .icon-button { flex: none; }
 .account-header h1 { flex: 1; min-width: 0; }
 .account-content { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+.account-logo { align-self: center; }
 .account-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .account-form {
   display: grid;

@@ -185,6 +185,7 @@ export function AccountPage({ auth }: { auth: SupabaseClient['auth'] }) {
       <h1 id="account-title" ref={heading} tabIndex={-1}>{title}</h1>
     </header>
     <main className="library account-content" aria-labelledby="account-title">
+      {choosingMode && <img className="account-logo" src={`${import.meta.env.BASE_URL}icons/icon.svg`} width={52} height={52} alt="" />}
       {choosingMode && <div className="account-modes" role="group" aria-label="Действие с аккаунтом">
         <button className="pill" type="button" aria-pressed={kind === 'signin'} disabled={busy}
           onClick={() => { if (kind !== 'signin') changeStep({ kind: 'signin' }) }}>Вход</button>
