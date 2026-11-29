@@ -8,7 +8,7 @@
   --control-border: #6d6d7b;
   --accent: #ff6b3d;
   --tab-bar-height: 64px;
-  --tab-bar-clearance: calc(var(--tab-bar-height) + 24px + env(safe-area-inset-bottom));
+  --tab-bar-clearance: calc(var(--tab-bar-height) + 32px + env(safe-area-inset-bottom));
 
   color-scheme: dark;
   color: var(--text);
@@ -499,7 +499,7 @@ progress::-moz-progress-bar { background: var(--accent); }
 .tab-bar {
   position: fixed;
   inset-inline: 0;
-  bottom: calc(env(safe-area-inset-bottom) + 12px);
+  bottom: max(12px, calc(env(safe-area-inset-bottom) - 12px));
   z-index: 1;
   width: min(300px, calc(100% - 24px));
   height: var(--tab-bar-height);
