@@ -66,10 +66,11 @@ function EmptyLibrary({ disabled, onImport }: { disabled: boolean; onImport: () 
 export function App() {
   const input = useRef<HTMLInputElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
+  const scrollRegion = useRef<HTMLDivElement>(null)
   const importing = useRef(false)
   const clearingRef = useRef(false)
   const [clearing, setClearing] = useState(false)
-  const visit = useRef<{ triggerId: string; scrollY: number } | null>(null)
+  const visit = useRef<{ triggerId: string; scrollTop: number } | null>(null)
   const [comics, setComics] = useState<Comic[]>()
   const [databaseError, setDatabaseError] = useState(false)
   const [filter, setFilter] = useState<(typeof filters)[number]['id']>('all')
@@ -108,15 +109,15 @@ export function App() {
       return
     }
     if (visit.current && page === 'library') {
-      const { triggerId, scrollY } = visit.current
+      const { triggerId, scrollTop } = visit.current
       visit.current = null
       const trigger = document.getElementById(triggerId) ?? addButton.current
       trigger?.focus({ preventScroll: true })
-      window.scrollTo(0, scrollY)
+      if (scrollRegion.current) scrollRegion.current.scrollTop = scrollTop
     } else if (page !== previousPage.current) {
       visit.current = null
       heading.current?.focus({ preventScroll: true })
-      window.scrollTo(0, 0)
+      if (scrollRegion.current) scrollRegion.current.scrollTop = 0
     }
     previousPage.current = page
   }, [readingId, page])
@@ -171,7 +172,7 @@ export function App() {
   }
 
   function openComic(comic: Comic, triggerId: string) {
-    visit.current = { triggerId, scrollY: window.scrollY }
+    visit.current = { triggerId, scrollTop: scrollRegion.current?.scrollTop ?? 0 }
     window.location.hash = `/read/${encodeURIComponent(comic.id)}`
     window.history.replaceState({ fromLibrary: true }, '')
   }
@@ -219,8 +220,8 @@ export function App() {
     </aside>}
   </>
 
-  return (
-    <div className="app">
+  return <>
+    <div className="app tabbed-app" ref={scrollRegion}>
       <header className="library-header">
         <h1 ref={heading} tabIndex={-1} id={settingsPage ? 'settings-title' : 'library-title'}>{settingsPage ? 'Настройки' : 'Библиотека'}</h1>
         {!settingsPage && <div className="library-actions">
@@ -310,8 +311,10 @@ export function App() {
             </ul>
           )}
       </main>}
+    </div>
 
-      <nav className="tab-bar" aria-label="Разделы приложения">
+    <nav className="tab-bar" aria-label="Разделы приложения">
+      <div className="tab-bar-items">
         <a className="tab" href="#/" aria-current={!settingsPage ? 'page' : undefined}>
           <Icon name="library" />
           Библиотека
@@ -324,12 +327,12 @@ export function App() {
           <Icon name="settings" />
           Настройки
         </a>
-      </nav>
+      </div>
+    </nav>
 
-      {menu && !settingsPage && <ComicMenu comic={menu} onClose={deleted => {
-        setMenu(undefined)
-        if (deleted) addButton.current?.focus()
-      }} />}
-    </div>
-  )
+    {menu && !settingsPage && <ComicMenu comic={menu} onClose={deleted => {
+      setMenu(undefined)
+      if (deleted) addButton.current?.focus()
+    }} />}
+  </>
 }

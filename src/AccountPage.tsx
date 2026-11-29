@@ -25,6 +25,7 @@ export function AccountPage({ auth }: { auth: SupabaseClient['auth'] }) {
   const [resendAt, setResendAt] = useState(0)
   const [secondsLeft, setSecondsLeft] = useState(0)
   const pending = useRef(false)
+  const scrollRegion = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
 
   const { kind } = step
@@ -35,7 +36,7 @@ export function AccountPage({ auth }: { auth: SupabaseClient['auth'] }) {
     kind === 'forgot' ? 'Восстановление пароля' : 'Регистрация / вход'
 
   useLayoutEffect(() => {
-    window.scrollTo(0, 0)
+    if (scrollRegion.current) scrollRegion.current.scrollTop = 0
     heading.current?.focus({ preventScroll: true })
   }, [title])
 
@@ -178,7 +179,7 @@ export function AccountPage({ auth }: { auth: SupabaseClient['auth'] }) {
     })
   }
 
-  return <div className="app account-page">
+  return <div className="app" ref={scrollRegion}>
     <header className="library-header account-header">
       <button className="icon-button" type="button" aria-label="Назад в настройки" disabled={busy}
         onClick={() => void leave('#/settings')}><Icon name="back" /></button>
