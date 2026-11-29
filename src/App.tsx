@@ -1,11 +1,13 @@
 import { liveQuery } from 'dexie'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ChangeEvent } from 'react'
+import { UpdateNotice, useAppUpdate } from './AppUpdate'
 import { ComicMenu } from './ComicMenu'
 import { ComicButton, ComicProgress, ComicTile, Cover } from './ComicTile'
-import { listComics, type Comic } from './db'
+import { clearLibrary, listComics, type Comic } from './db'
 import { Icon } from './Icon'
 import { importComics } from './importComics'
 import { Reader } from './Reader'
+import { Settings } from './Settings'
 
 const filters = [
   { id: 'all', label: 'Все' },
@@ -19,8 +21,8 @@ function comicStatus(comic: Comic) {
   return comic.currentPage + 1 === comic.pageCount ? 'finished' : 'reading'
 }
 
-function readRoute() {
-  const match = /^#\/read\/([^/]+)$/.exec(window.location.hash)
+function readRoute(hash = window.location.hash) {
+  const match = /^#\/read\/([^/]+)$/.exec(hash)
   if (!match) return null
   try {
     return decodeURIComponent(match[1])
@@ -34,7 +36,18 @@ function subscribeToRoute(listener: () => void) {
   return () => window.removeEventListener('hashchange', listener)
 }
 
-function EmptyLibrary() {
+function isSafariTab() {
+  const { userAgent, maxTouchPoints, standalone } = navigator as Navigator & { standalone?: boolean }
+  const ios = /iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1)
+  return ios && /Safari\//.test(userAgent) && !/CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo|GSA/.test(userAgent) &&
+    !standalone && !window.matchMedia('(display-mode: standalone)').matches
+}
+
+function normalizeTitle(value: string) {
+  return value.normalize('NFKC').toLocaleLowerCase('ru').replaceAll('ё', 'е').trim()
+}
+
+function EmptyLibrary({ disabled, onImport }: { disabled: boolean; onImport: () => void }) {
   return (
     <div className="empty-library">
       <svg className="comic-mark" aria-hidden="true" viewBox="0 0 128 128" fill="none">
@@ -42,7 +55,8 @@ function EmptyLibrary() {
         <path d="M28 24h72L28 63V24Z" fill="currentColor" stroke="none" />
         <path d="M100 35v38H30l70-38ZM28 83h72v21H28z" />
       </svg>
-      <p>В библиотеке пока нет комиксов. Нажмите «+», чтобы добавить.</p>
+      <p>В библиотеке пока нет комиксов.</p>
+      <button className="pill add-button" type="button" disabled={disabled} onClick={onImport}>Импортировать комиксы</button>
     </div>
   )
 }
@@ -51,14 +65,29 @@ export function App() {
   const input = useRef<HTMLInputElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const importing = useRef(false)
+  const clearingRef = useRef(false)
+  const [clearing, setClearing] = useState(false)
   const visit = useRef<{ triggerId: string; scrollY: number } | null>(null)
   const [comics, setComics] = useState<Comic[]>()
   const [databaseError, setDatabaseError] = useState(false)
   const [filter, setFilter] = useState<(typeof filters)[number]['id']>('all')
   const [progress, setProgress] = useState<{ done: number; total: number }>()
   const [report, setReport] = useState<Awaited<ReturnType<typeof importComics>>>()
-  const readingId = useSyncExternalStore(subscribeToRoute, readRoute)
+  const hash = useSyncExternalStore(subscribeToRoute, () => window.location.hash)
+  const readingId = readRoute(hash)
+  const settingsPage = hash === '#/settings'
   const [menu, setMenu] = useState<Comic>()
+  const [safariNotice, setSafariNotice] = useState(isSafariTab)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchText, setSearchText] = useState('')
+  const [query, setQuery] = useState('')
+  const searchInput = useRef<HTMLInputElement>(null)
+  const searchButton = useRef<HTMLButtonElement>(null)
+  const composing = useRef(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const previousTab = useRef(settingsPage)
+  const update = useAppUpdate()
+  const updatesBlocked = !!progress || clearing
 
   useEffect(() => {
     const subscription = liveQuery(listComics).subscribe({
@@ -69,19 +98,57 @@ export function App() {
   }, [])
 
   useLayoutEffect(() => {
-    if (!readingId && visit.current) {
+    if (readingId) return
+    if (visit.current && !settingsPage) {
       const { triggerId, scrollY } = visit.current
       visit.current = null
       const trigger = document.getElementById(triggerId) ?? addButton.current
       trigger?.focus({ preventScroll: true })
       window.scrollTo(0, scrollY)
+    } else if (settingsPage !== previousTab.current) {
+      visit.current = null
+      heading.current?.focus({ preventScroll: true })
+      window.scrollTo(0, 0)
     }
-  }, [readingId])
+    previousTab.current = settingsPage
+  }, [readingId, settingsPage])
+
+  useLayoutEffect(() => {
+    if (searchOpen) searchInput.current?.focus()
+  }, [searchOpen])
+
+  function clearSearch() {
+    composing.current = false
+    setSearchText('')
+    setQuery('')
+  }
+
+  function closeSearch() {
+    clearSearch()
+    setSearchOpen(false)
+    searchButton.current?.focus()
+  }
+
+  async function eraseLibrary() {
+    if (importing.current || clearingRef.current || update.restarting) throw new Error('Другая операция ещё выполняется.')
+    clearingRef.current = true
+    setClearing(true)
+    try {
+      await clearLibrary()
+      clearSearch()
+      setSearchOpen(false)
+      setFilter('all')
+      setReport(undefined)
+    } finally {
+      clearingRef.current = false
+      setClearing(false)
+    }
+  }
 
   async function chooseFiles(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.currentTarget.files ?? [])
     event.currentTarget.value = ''
-    if (!files.length || importing.current) return
+    if (!files.length || importing.current || clearingRef.current || update.restarting) return
 
     importing.current = true
     setReport(undefined)
@@ -109,7 +176,7 @@ export function App() {
 
   if (readingId) {
     const comic = comics?.find(item => item.id === readingId)
-    if (comic) return <Reader key={comic.id} comic={comic} onBack={backToLibrary} />
+    if (comic) return <Reader key={comic.id} comic={comic} onBack={backToLibrary} update={update} updatesBlocked={updatesBlocked} />
 
     const error = databaseError || !!comics
     return <main className="reader reader-route-message">
@@ -119,28 +186,72 @@ export function App() {
     </main>
   }
 
-  const visibleComics = comics?.filter(comic => filter === 'all' || comicStatus(comic) === filter)
+  const normalizedQuery = normalizeTitle(query)
+  const visibleComics = comics?.filter(comic => (
+    (filter === 'all' || comicStatus(comic) === filter) && (!normalizedQuery || normalizeTitle(comic.title).includes(normalizedQuery))
+  ))
   const latest = comics?.reduce<Comic | undefined>((last, comic) => (
     comic.lastReadAt !== null && comic.lastReadAt > (last?.lastReadAt ?? -1) ? comic : last
   ), undefined)
+  const importDisabled = !!progress || clearing || databaseError || update.restarting
+  const openPicker = () => input.current?.click()
+  const notices = <>
+    <UpdateNotice update={update} blocked={updatesBlocked} />
+    {safariNotice && <aside className="app-notice safari-notice" aria-label="Открыто в Safari">
+      <div>
+        <p className="notice-title">Открыто в Safari</p>
+        <p className="notice-detail">Safari может очистить данные библиотеки. Добавьте «Комиксы» на экран «Домой» через меню «Поделиться» и запускайте с иконки.</p>
+      </div>
+      <button className="icon-button" type="button" aria-label="Скрыть предупреждение" onClick={() => {
+        setSafariNotice(false)
+        heading.current?.focus()
+      }}><Icon name="close" /></button>
+    </aside>}
+  </>
 
   return (
     <div className="app">
       <header className="library-header">
-        <h1 id="library-title">Библиотека</h1>
-        <div className="library-actions">
-          <button className="icon-button" type="button" aria-label="Поиск" disabled>
-            <Icon name="search" />
+        <h1 ref={heading} tabIndex={-1} id={settingsPage ? 'settings-title' : 'library-title'}>{settingsPage ? 'Настройки' : 'Библиотека'}</h1>
+        {!settingsPage && <div className="library-actions">
+          <button ref={searchButton} className="icon-button" type="button" aria-label={searchOpen ? 'Закрыть поиск' : 'Поиск'}
+            aria-expanded={searchOpen} aria-controls="library-search" onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)}>
+            <Icon name={searchOpen ? 'close' : 'search'} />
           </button>
           <button ref={addButton} className="icon-button add-button" type="button" aria-label="Импорт комиксов"
-            disabled={!!progress || databaseError} onClick={() => input.current?.click()}>
+            disabled={importDisabled} onClick={openPicker}>
             <Icon name="plus" />
           </button>
           <input ref={input} type="file" multiple hidden onChange={chooseFiles} />
-        </div>
+        </div>}
       </header>
 
-      <main className="library" aria-labelledby="library-title">
+      {settingsPage ? <Settings notices={notices} comicCount={comics?.length} importing={!!progress}
+        clearing={clearing} restarting={update.restarting} onClear={eraseLibrary} /> : <main className="library" aria-labelledby="library-title">
+        {notices}
+        <div className="library-search" id="library-search" role="search" hidden={!searchOpen}>
+          <input ref={searchInput} type="search" aria-label="Поиск по названию" placeholder="Название комикса"
+            value={searchText} onCompositionStart={() => { composing.current = true }} onCompositionEnd={event => {
+              composing.current = false
+              setSearchText(event.currentTarget.value)
+              setQuery(event.currentTarget.value)
+            }} onChange={event => {
+              const value = event.currentTarget.value
+              setSearchText(value)
+              if (!composing.current) setQuery(value)
+            }} onKeyDown={event => {
+              if (event.key === 'Escape' && !composing.current && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                closeSearch()
+              }
+            }} />
+          {searchText && <button className="icon-button" type="button" aria-label="Очистить поиск" onClick={() => {
+            clearSearch()
+            searchInput.current?.focus()
+          }}><Icon name="close" /></button>}
+        </div>
+        <p className="visually-hidden" role="status">{normalizedQuery && comics?.length ?
+          visibleComics?.length ? `Найдено комиксов — ${visibleComics.length}.` : 'По этому запросу ничего не найдено.' : ''}</p>
         <div className="filters" role="group" aria-label="Фильтр библиотеки">
           {filters.map(({ id, label }) => (
             <button key={id} type="button" className="pill" aria-pressed={filter === id} onClick={() => setFilter(id)}>
@@ -164,7 +275,7 @@ export function App() {
           )}
         </div>
 
-        {latest && (
+        {latest && !normalizedQuery && (
           <section className="continue-section" aria-labelledby="continue-title">
             <h2 id="continue-title">Продолжить</h2>
             <ComicButton id="continue-comic" className="continue-card" comic={latest} onOpen={openComic} onMenu={setMenu}>
@@ -181,31 +292,31 @@ export function App() {
 
         {databaseError ? <p className="library-message" role="alert">Не удалось открыть библиотеку.</p> :
           !comics ? <p className="library-message" role="status">Открываем библиотеку…</p> :
-          !comics.length ? <EmptyLibrary /> : !visibleComics?.length ? (
-            <p className="library-message" role="status">В этом разделе пока нет комиксов.</p>
+          !comics.length ? <EmptyLibrary disabled={importDisabled} onImport={openPicker} /> : !visibleComics?.length ? (
+            <p className="library-message" role={normalizedQuery ? undefined : 'status'}>{normalizedQuery ? 'По этому запросу ничего не найдено.' : 'В этом разделе пока нет комиксов.'}</p>
           ) : (
-            <ul className="comic-grid" aria-label="Комиксы">
+            <ul className="comic-grid" aria-label={normalizedQuery ? 'Результаты поиска' : 'Комиксы'}>
               {visibleComics.map(comic => <ComicTile key={comic.id} comic={comic} onOpen={openComic} onMenu={setMenu} />)}
             </ul>
           )}
-      </main>
+      </main>}
 
       <nav className="tab-bar" aria-label="Разделы приложения">
-        <span className="tab" aria-current="page">
+        <a className="tab" href="#/" aria-current={!settingsPage ? 'page' : undefined}>
           <Icon name="library" />
           Библиотека
-        </span>
+        </a>
         <button className="tab" type="button" disabled>
           <Icon name="folder" />
           Папки
         </button>
-        <button className="tab" type="button" disabled>
+        <a className="tab" href="#/settings" aria-current={settingsPage ? 'page' : undefined}>
           <Icon name="settings" />
           Настройки
-        </button>
+        </a>
       </nav>
 
-      {menu && <ComicMenu comic={menu} onClose={deleted => {
+      {menu && !settingsPage && <ComicMenu comic={menu} onClose={deleted => {
         setMenu(undefined)
         if (deleted) addButton.current?.focus()
       }} />}

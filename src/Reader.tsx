@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
+import { UpdateNotice, type AppUpdate } from './AppUpdate'
 import { loadPageImage, saveComicReadingSettings, type Comic } from './db'
 import { Icon } from './Icon'
 import { feedOffset, useFeedProximity, visibleFeedPage } from './readerFeed'
@@ -63,7 +64,12 @@ function ReaderPage({ comic, page, active, trim, thumbnail, onMeasure, onSelect 
   )
 }
 
-export function Reader({ comic, onBack }: { comic: Comic; onBack: () => void }) {
+export function Reader({ comic, onBack, update, updatesBlocked }: {
+  comic: Comic
+  onBack: () => void
+  update: AppUpdate
+  updatesBlocked: boolean
+}) {
   const { id, title, pageCount } = comic
   const [settings, setSettings] = useState(readSettings)
   const [sheetOpen, setSheetOpen] = useState(false)
@@ -355,6 +361,10 @@ export function Reader({ comic, onBack }: { comic: Comic; onBack: () => void }) 
         <button type="button" className="icon-button" aria-label="Настройки чтения" aria-haspopup="dialog"
           aria-expanded={sheetOpen} onClick={() => { gestures.clearTap(); setSheetOpen(true) }}><Icon name="settings" /></button>
       </header>
+
+      <div className="reader-update" data-panels={panelsVisible}>
+        <UpdateNotice update={update} blocked={updatesBlocked} beforeRestart={flush} />
+      </div>
 
       <main ref={viewport} className="reader-viewport" data-feed={feed ? '' : undefined} aria-label={`Чтение — ${title}`} tabIndex={0}
         onScroll={event => {

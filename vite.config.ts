@@ -7,7 +7,7 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
       includeManifestIcons: false,
       manifest: {
         name: 'Комиксы',
@@ -25,6 +25,7 @@ export default defineConfig({
         ],
       },
       workbox: {
+        clientsClaim: true,
         globPatterns: ['**/*.{html,js,css,woff,woff2,png,svg}'],
       },
     }),

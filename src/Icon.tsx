@@ -1,6 +1,7 @@
 const iconPaths = {
   search: 'M16 16l4 4M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z',
   plus: 'M12 5v14M5 12h14',
+  close: 'M6 6l12 12M18 6L6 18',
   library: 'M4 4h4v16H4zM8 4h4v16H8zM14 5l4-1 3 15-4 1z',
   folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   settings: 'M5 5v14M12 5v14M19 5v14M3 9h4M10 15h4M17 11h4',

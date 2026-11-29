@@ -104,6 +104,13 @@ export async function deleteComic(id: string) {
   })
 }
 
+export async function clearLibrary() {
+  await db.transaction('rw', db.comics, db.pages, async () => {
+    await db.pages.clear()
+    await db.comics.clear()
+  })
+}
+
 async function getPageImage(comicId: string, index: number) {
   const page = await db.pages.get([comicId, index])
   if (!page) throw new Error('Страница не найдена.')
