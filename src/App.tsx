@@ -104,7 +104,7 @@ export function App() {
             disabled={!!progress || databaseError} onClick={() => input.current?.click()}>
             <Icon name="plus" />
           </button>
-          <input ref={input} type="file" multiple accept=".cbz,.zip,image/*" hidden onChange={chooseFiles} />
+          <input ref={input} type="file" multiple hidden onChange={chooseFiles} />
         </div>
       </header>
 
@@ -120,7 +120,7 @@ export function App() {
         <div className="import-status" aria-live="polite">
           {progress && (
             <div className="import-progress">
-              <label htmlFor="import-progress">Импортируем комиксы · {progress.done} из {progress.total}</label>
+              <label htmlFor="import-progress">Импортируем файлы · {progress.done} из {progress.total}</label>
               <progress id="import-progress" value={progress.done} max={progress.total} />
             </div>
           )}

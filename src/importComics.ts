@@ -2,7 +2,15 @@ import type { ArchiveResult } from './archive.worker'
 import { saveComic, type ComicFormat } from './db'
 import { byPageName, imageType } from './images'
 
-const archiveExtension = /\.(cbz|zip)$/i
+async function detectFileType(file: File) {
+  const header = await file.slice(0, 4096).arrayBuffer().catch(() => {
+    throw new Error('Не удалось прочитать файл.')
+  })
+  const signature = header.byteLength >= 4 ? new DataView(header).getUint32(0) : 0
+  if (signature === 0x504b0304) return 'zip'
+  if (signature === 0x52617221) return 'rar'
+  return imageType(new Uint8Array(header)) ?? (header.byteLength && file.type.startsWith('image/') ? file.type : undefined)
+}
 
 function extractArchive(file: File) {
   return new Promise<Blob[]>((resolve, reject) => {
@@ -87,47 +95,43 @@ async function save(title: string, format: ComicFormat, pages: Blob[]) {
 }
 
 export async function importComics(files: File[], onProgress: (done: number, total: number) => void) {
-  const archives = files.filter(file => archiveExtension.test(file.name))
-  const images = files.filter(file => !archiveExtension.test(file.name)).sort((a, b) => byPageName(a.name, b.name))
+  const images: { name: string; blob: Blob }[] = []
   const errors: string[] = []
   let imported = 0
   let done = 0
-  const total = archives.length + Number(images.length > 0)
+  const total = files.length
   onProgress(done, total)
 
-  for (const file of archives) {
+  for (const file of files) {
     try {
+      const type = await detectFileType(file)
+      if (!type) throw new Error('Формат не поддерживается')
+      if (type === 'rar') throw new Error('CBR (RAR) пока не поддерживается — сконвертируйте в CBZ')
+      if (type !== 'zip') {
+        images.push({ name: file.name, blob: file.type === type ? file : file.slice(0, file.size, type) })
+        continue
+      }
+
       const pages = await extractArchive(file)
+      // CBZ and ZIP share a signature. The suffix only sets the library badge.
       await save(titleFrom(file.name), /\.cbz$/i.test(file.name) ? 'CBZ' : 'ZIP', pages)
       imported++
     } catch (error) {
-      errors.push(`${file.name} — ${error instanceof Error ? error.message : 'Не удалось импортировать архив.'}`)
+      errors.push(`${file.name} — ${error instanceof Error ? error.message : 'Не удалось импортировать файл.'}`)
     }
     onProgress(++done, total)
   }
 
   if (images.length) {
-    const pages: Blob[] = []
-    let title = ''
-    for (const file of images) {
-      const type = await file.slice(0, 4096).arrayBuffer().then(bytes => imageType(new Uint8Array(bytes))).catch(() => undefined)
-      if (type) {
-        if (!pages.length) title = titleFrom(file.name)
-        pages.push(file.slice(0, file.size, type))
-      } else {
-        errors.push(`${file.name} — изображение не распознано.`)
-      }
+    images.sort((a, b) => byPageName(a.name, b.name))
+    const title = titleFrom(images[0].name)
+    try {
+      await save(title, 'IMG', images.map(image => image.blob))
+      imported++
+    } catch (error) {
+      errors.push(`${title} — ${error instanceof Error ? error.message : 'Не удалось импортировать изображения.'}`)
     }
-
-    if (pages.length) {
-      try {
-        await save(title, 'IMG', pages)
-        imported++
-      } catch (error) {
-        errors.push(`${title} — ${error instanceof Error ? error.message : 'Не удалось импортировать изображения.'}`)
-      }
-    }
-    onProgress(++done, total)
+    onProgress(total, total)
   }
 
   return { imported, errors }
