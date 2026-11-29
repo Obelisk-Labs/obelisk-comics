@@ -2,7 +2,7 @@ import { liveQuery } from 'dexie'
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
 import { ComicMenu } from './ComicMenu'
 import { ComicButton, ComicProgress, ComicTile, Cover } from './ComicTile'
-import { db, type Comic } from './db'
+import { listComics, type Comic } from './db'
 import { Icon } from './Icon'
 import { importComics } from './importComics'
 import { Reader } from './Reader'
@@ -46,7 +46,7 @@ export function App() {
   const [menu, setMenu] = useState<Comic>()
 
   useEffect(() => {
-    const subscription = liveQuery(() => db.comics.orderBy('addedAt').reverse().toArray()).subscribe({
+    const subscription = liveQuery(listComics).subscribe({
       next: setComics,
       error: () => setDatabaseError(true),
     })

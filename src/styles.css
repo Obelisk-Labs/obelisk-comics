@@ -239,6 +239,17 @@ h2 {
   pointer-events: none;
 }
 
+.cover-fallback {
+  display: grid;
+  align-content: center;
+  height: 100%;
+  padding: 5px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
 .continue-details { display: grid; gap: 7px; }
 .continue-card svg { width: 20px; color: var(--muted); }
 

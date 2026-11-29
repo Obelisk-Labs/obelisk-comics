@@ -1,11 +1,14 @@
-import { useEffect, useRef, type PointerEvent, type ReactNode } from 'react'
-import type { Comic } from './db'
+import { useCallback, useEffect, useRef, type PointerEvent, type ReactNode } from 'react'
+import { loadCover, type Comic } from './db'
 import { Icon } from './Icon'
-import { useObjectUrl } from './useObjectUrl'
+import { useStoredImage } from './useStoredImage'
 
 export function Cover({ comic, lazy = false }: { comic: Comic; lazy?: boolean }) {
-  const url = useObjectUrl(comic.coverBlob)
-  return url ? <img src={url} alt="" loading={lazy ? 'lazy' : 'eager'} decoding="async" draggable={false} /> : null
+  const { id, title } = comic
+  const load = useCallback(() => loadCover(id), [id])
+  const { url, failed, onError } = useStoredImage(load)
+  if (failed) return <span className="cover-fallback" aria-hidden="true">{title}</span>
+  return url ? <img key={url} src={url} alt="" loading={lazy ? 'lazy' : 'eager'} decoding="async" draggable={false} onError={onError} /> : null
 }
 
 export function ComicProgress({ comic }: { comic: Comic }) {
