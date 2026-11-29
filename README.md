@@ -21,7 +21,7 @@ npm run dev
 
 В настройках репозитория откройте **Settings → Pages** и установите **Source → GitHub Actions**. Workflow запускается при пуше в `main`. Его также можно запустить вручную во вкладке **Actions**.
 
-После публикации адрес появится в **Settings → Pages**. Для репозитория `obelisk-comics` он имеет вид `https://<владелец>.github.io/obelisk-comics/`. Если имя репозитория другое, измените `base` в `vite.config.ts`.
+Репозиторий проекта — [obelisk-labs/obelisk-comics](https://github.com/obelisk-labs/obelisk-comics). Адрес приложения — [obelisk-labs.github.io/obelisk-comics/](https://obelisk-labs.github.io/obelisk-comics/).
 
 ## Аккаунты Supabase
 
@@ -41,7 +41,7 @@ npm run dev
 
 ## Установка на iPhone
 
-1. Откройте опубликованный HTTPS-адрес в Safari на iPhone.
+1. Откройте [«Комиксы»](https://obelisk-labs.github.io/obelisk-comics/) в Safari на iPhone.
 2. Нажмите «Поделиться». В компактном режиме вкладок сначала откройте меню страницы.
 3. Выберите «На экран „Домой“». Если пункта нет, добавьте его через «Редактировать действия» внизу списка.
 4. Включите «Открыть как веб-приложение», если этот переключатель есть, и нажмите «Добавить».

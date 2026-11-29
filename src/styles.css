@@ -225,6 +225,7 @@ h2 {
 .settings-metrics > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .settings-metrics dt { color: var(--muted); }
 .settings-metrics dd { margin: 0; font-weight: 600; }
+.settings-link { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); }
 
 .account-address, #account-code-hint { overflow-wrap: anywhere; }
 .account-header { justify-content: start; gap: 12px; }

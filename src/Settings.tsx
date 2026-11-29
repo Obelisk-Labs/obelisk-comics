@@ -88,6 +88,7 @@ export function Settings({ notices, comicCount, importing, clearing, restarting,
     <section className="settings-card" aria-labelledby="about-heading">
       <h2 id="about-heading">О приложении</h2>
       <dl className="settings-metrics"><div><dt>Версия</dt><dd>{version}</dd></div></dl>
+      <a className="settings-link" href="https://obelisk-labs.github.io/" target="_blank" rel="noopener noreferrer">Obelisk Labs</a>
     </section>
 
     {confirming && <dialog ref={dialog} className="comic-menu" aria-labelledby="clear-title" aria-describedby="clear-description"
