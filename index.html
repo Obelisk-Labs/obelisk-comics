@@ -9,10 +9,91 @@
     <link rel="icon" type="image/svg+xml" href="%BASE_URL%icons/icon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="%BASE_URL%icons/favicon-32.png" />
     <link rel="apple-touch-icon" href="%BASE_URL%icons/apple-touch-icon.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="%BASE_URL%splash/splash-1320x2868.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="%BASE_URL%splash/splash-1206x2622.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 420px) and (device-height: 912px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="%BASE_URL%splash/splash-1260x2736.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="%BASE_URL%splash/splash-1290x2796.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="%BASE_URL%splash/splash-1179x2556.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="%BASE_URL%splash/splash-1170x2532.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="%BASE_URL%splash/splash-1284x2778.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="%BASE_URL%splash/splash-1125x2436.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="%BASE_URL%splash/splash-1242x2688.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="%BASE_URL%splash/splash-828x1792.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="%BASE_URL%splash/splash-750x1334.png" />
+    <link rel="preload" as="image" href="%BASE_URL%icons/icon.svg" />
     <title>Комиксы</title>
+    <style>
+      html { background: #101014; }
+
+      #startup-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 10;
+        background: #101014;
+      }
+
+      #startup-logo, #startup-progress {
+        position: absolute;
+        inset-inline: 0;
+        margin-inline: auto;
+      }
+
+      #startup-logo {
+        top: calc(50% - 74px);
+        width: 108px;
+        height: 108px;
+        /* The mark spans 72 of the SVG's 100 units, matching the artwork in the PNGs. */
+        background: url("/icons/icon.svg") center / 150px no-repeat;
+      }
+
+      #startup-progress {
+        top: calc(50% + 50px);
+        width: 72px;
+        height: 2px;
+        border-radius: 1px;
+        background: var(--accent, #ff6b3d);
+      }
+
+      #startup-splash.is-leaving {
+        pointer-events: none;
+        animation: startup-fade 250ms cubic-bezier(0.23, 1, 0.32, 1) forwards;
+      }
+
+      @keyframes startup-fade { from { opacity: 1; } to { opacity: 0; } }
+
+      @media (prefers-reduced-motion: reduce) {
+        #startup-splash.is-leaving { animation-duration: 0ms; }
+      }
+    </style>
   </head>
   <body>
+    <div id="startup-splash" aria-hidden="true">
+      <div id="startup-logo"></div>
+      <div id="startup-progress" hidden></div>
+    </div>
     <div id="root"></div>
+    <script>
+      (() => {
+        const splash = document.getElementById('startup-splash')
+        const progress = document.getElementById('startup-progress')
+        const progressTimer = setTimeout(() => { progress.hidden = false }, 400)
+        const limitTimer = setTimeout(removeSplash, 5000)
+
+        function removeSplash() {
+          clearTimeout(progressTimer)
+          clearTimeout(limitTimer)
+          splash.remove()
+        }
+
+        splash.addEventListener('app-ready', () => {
+          clearTimeout(progressTimer)
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (splash.isConnected) splash.classList.add('is-leaving')
+          }))
+        }, { once: true })
+        splash.addEventListener('animationend', removeSplash, { once: true })
+      })()
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

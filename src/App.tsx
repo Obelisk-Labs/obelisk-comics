@@ -93,6 +93,7 @@ export function App() {
   const previousPage = useRef(page)
   const update = useAppUpdate()
   const updatesBlocked = !!progress || clearing
+  const libraryReady = comics !== undefined || databaseError
 
   useEffect(() => {
     const subscription = liveQuery(listComics).subscribe({
@@ -101,6 +102,10 @@ export function App() {
     })
     return () => subscription.unsubscribe()
   }, [])
+
+  useEffect(() => {
+    if (libraryReady) document.getElementById('startup-splash')?.dispatchEvent(new window.Event('app-ready'))
+  }, [libraryReady])
 
   useLayoutEffect(() => {
     if (readingId) return
