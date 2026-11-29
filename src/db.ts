@@ -112,12 +112,11 @@ export async function loadPageImage(comicId: string, index: number) {
   return decodeImage(await getPageImage(comicId, index))
 }
 
-export async function readPage(comicId: string, index: number) {
-  const image = await db.transaction('rw', db.comics, db.pages, async () => {
-    const image = await getPageImage(comicId, index)
-    const updated = await db.comics.update(comicId, { currentPage: index, lastReadAt: Date.now() })
-    if (!updated) throw new Error('Комикс не найден.')
-    return image
+export async function saveReadingProgress(comicId: string, currentPage: number, lastReadAt: number) {
+  await db.transaction('rw', db.comics, async () => {
+    const comic = await db.comics.get(comicId)
+    if (comic && lastReadAt >= (comic.lastReadAt ?? 0)) {
+      await db.comics.update(comicId, { currentPage, lastReadAt })
+    }
   })
-  return decodeImage(image)
 }

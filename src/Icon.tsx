@@ -7,6 +7,7 @@ const iconPaths = {
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   back: 'M15 5l-7 7 7 7',
   next: 'M9 5l7 7-7 7',
+  bookmark: 'M6 4h12v16l-6-4-6 4z',
 }
 
 export function Icon({ name }: { name: keyof typeof iconPaths }) {

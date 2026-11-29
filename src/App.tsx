@@ -1,5 +1,5 @@
 import { liveQuery } from 'dexie'
-import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ChangeEvent } from 'react'
 import { ComicMenu } from './ComicMenu'
 import { ComicButton, ComicProgress, ComicTile, Cover } from './ComicTile'
 import { listComics, type Comic } from './db'
@@ -17,6 +17,21 @@ const filters = [
 function comicStatus(comic: Comic) {
   if (comic.lastReadAt === null) return 'new'
   return comic.currentPage + 1 === comic.pageCount ? 'finished' : 'reading'
+}
+
+function readRoute() {
+  const match = /^#\/read\/([^/]+)$/.exec(window.location.hash)
+  if (!match) return null
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return null
+  }
+}
+
+function subscribeToRoute(listener: () => void) {
+  window.addEventListener('hashchange', listener)
+  return () => window.removeEventListener('hashchange', listener)
 }
 
 function EmptyLibrary() {
@@ -42,7 +57,7 @@ export function App() {
   const [filter, setFilter] = useState<(typeof filters)[number]['id']>('all')
   const [progress, setProgress] = useState<{ done: number; total: number }>()
   const [report, setReport] = useState<Awaited<ReturnType<typeof importComics>>>()
-  const [reading, setReading] = useState<Comic>()
+  const readingId = useSyncExternalStore(subscribeToRoute, readRoute)
   const [menu, setMenu] = useState<Comic>()
 
   useEffect(() => {
@@ -54,14 +69,14 @@ export function App() {
   }, [])
 
   useLayoutEffect(() => {
-    if (!reading && visit.current) {
+    if (!readingId && visit.current) {
       const { triggerId, scrollY } = visit.current
       visit.current = null
       const trigger = document.getElementById(triggerId) ?? addButton.current
       trigger?.focus({ preventScroll: true })
       window.scrollTo(0, scrollY)
     }
-  }, [reading])
+  }, [readingId])
 
   async function chooseFiles(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.currentTarget.files ?? [])
@@ -82,10 +97,27 @@ export function App() {
 
   function openComic(comic: Comic, triggerId: string) {
     visit.current = { triggerId, scrollY: window.scrollY }
-    setReading(comic)
+    window.location.hash = `/read/${encodeURIComponent(comic.id)}`
+    window.history.replaceState({ fromLibrary: true }, '')
   }
 
-  if (reading) return <Reader comic={reading} onBack={() => setReading(undefined)} />
+  function backToLibrary() {
+    if (readRoute() !== readingId) return
+    if (window.history.state?.fromLibrary) window.history.back()
+    else window.location.replace('#/')
+  }
+
+  if (readingId) {
+    const comic = comics?.find(item => item.id === readingId)
+    if (comic) return <Reader key={comic.id} comic={comic} onBack={backToLibrary} />
+
+    const error = databaseError || !!comics
+    return <main className="reader reader-route-message">
+      <p role={error ? 'alert' : 'status'}>{databaseError ? 'Не удалось открыть библиотеку.' :
+        comics ? 'Комикс не найден.' : 'Открываем комикс…'}</p>
+      <button className="pill" type="button" onClick={backToLibrary}>В библиотеку</button>
+    </main>
+  }
 
   const visibleComics = comics?.filter(comic => filter === 'all' || comicStatus(comic) === filter)
   const latest = comics?.reduce<Comic | undefined>((last, comic) => (
