@@ -6,6 +6,12 @@ import { useReadingProgress } from './useReadingProgress'
 import { useStoredImage } from './useStoredImage'
 
 const nearbyPages = 2
+const scrollIdleMs = 120
+const alignedTolerance = 0.5
+
+function clampPage(page: number, pageCount: number) {
+  return Math.max(0, Math.min(page, pageCount - 1))
+}
 
 function ReaderPage({ comic, page, active, thumbnail, onSelect }: {
   comic: Comic
@@ -36,53 +42,113 @@ function ReaderPage({ comic, page, active, thumbnail, onSelect }: {
 
 export function Reader({ comic, onBack }: { comic: Comic; onBack: () => void }) {
   const { id, title, pageCount } = comic
-  const initialPage = useRef(Math.max(0, Math.min(comic.currentPage, pageCount - 1))).current
+  const initialPage = useRef(clampPage(comic.currentPage, pageCount)).current
   const currentPage = useRef(initialPage)
+  const targetIndex = useRef(initialPage)
   const [index, setIndex] = useState(initialPage)
   const [panelsVisible, setPanelsVisible] = useState(true)
   const [thumbnailStrip, setThumbnailStrip] = useState<HTMLDivElement | null>(null)
   const viewport = useRef<HTMLElement>(null)
   const pageWidth = useRef(0)
-  const tap = useRef<{ x: number; y: number; scrollLeft: number } | null>(null)
+  const tap = useRef<{ x: number; y: number } | null>(null)
+  const programmaticScroll = useRef(false)
+  const hasScrollEnd = useRef(false)
+  const scrollTimer = useRef<number | undefined>(undefined)
+  const touching = useRef(false)
   const leaving = useRef(false)
   const { schedule, flush, failed } = useReadingProgress(id, initialPage)
   const first = Math.max(0, index - nearbyPages)
   const last = Math.min(pageCount - 1, index + nearbyPages)
 
-  useLayoutEffect(() => {
-    const strip = viewport.current
-    if (!strip) return
-    const fitPage = () => {
-      if (strip.clientWidth === pageWidth.current) return
-      pageWidth.current = strip.clientWidth
-      strip.scrollLeft = currentPage.current * pageWidth.current
-    }
-    fitPage()
-    const resize = new ResizeObserver(fitPage)
-    resize.observe(strip)
-    return () => resize.disconnect()
-  }, [])
-
-  function selectPage(page: number) {
+  const selectPage = useCallback((page: number) => {
     if (page === currentPage.current) return
     currentPage.current = page
     setIndex(page)
     schedule(page)
+  }, [schedule])
+
+  const finishScroll = useCallback((strip: HTMLElement) => {
+    if (touching.current && !programmaticScroll.current) return
+    const width = pageWidth.current
+    if (!width || strip.clientWidth !== width) return
+
+    window.clearTimeout(scrollTimer.current)
+    const page = programmaticScroll.current ? targetIndex.current : clampPage(Math.round(strip.scrollLeft / width), pageCount)
+    const left = page * width
+    if (Math.abs(strip.scrollLeft - left) > alignedTolerance) {
+      strip.style.scrollSnapType = 'none'
+      strip.scrollTo({ left, behavior: 'instant' })
+    }
+    strip.style.removeProperty('scroll-snap-type')
+    programmaticScroll.current = false
+    targetIndex.current = page
+    selectPage(page)
+  }, [pageCount, selectPage])
+
+  useLayoutEffect(() => {
+    const strip = viewport.current
+    if (!strip) return
+    const fitPage = () => {
+      if (!strip.clientWidth || strip.clientWidth === pageWidth.current) return
+      pageWidth.current = strip.clientWidth
+      programmaticScroll.current = true
+      finishScroll(strip)
+    }
+    const onScrollEnd = () => finishScroll(strip)
+    hasScrollEnd.current = 'onscrollend' in strip
+    if (hasScrollEnd.current) strip.addEventListener('scrollend', onScrollEnd)
+    fitPage()
+    const resize = new ResizeObserver(fitPage)
+    resize.observe(strip)
+    return () => {
+      strip.removeEventListener('scrollend', onScrollEnd)
+      resize.disconnect()
+      window.clearTimeout(scrollTimer.current)
+    }
+  }, [finishScroll])
+
+  function waitForScrollEnd(strip: HTMLElement, delay = scrollIdleMs) {
+    window.clearTimeout(scrollTimer.current)
+    scrollTimer.current = window.setTimeout(() => finishScroll(strip), delay)
+  }
+
+  function handScrollToGesture(strip: HTMLElement) {
+    if (!programmaticScroll.current) return
+    window.clearTimeout(scrollTimer.current)
+    programmaticScroll.current = false
+    strip.style.removeProperty('scroll-snap-type')
+    targetIndex.current = clampPage(Math.round(strip.scrollLeft / pageWidth.current), pageCount)
+    selectPage(targetIndex.current)
+    if (!hasScrollEnd.current) waitForScrollEnd(strip)
   }
 
   function goToPage(requested: number, animate: boolean) {
-    const page = Math.max(0, Math.min(requested, pageCount - 1))
+    const page = clampPage(requested, pageCount)
     const strip = viewport.current
-    if (!strip || page === currentPage.current) return
+    if (!strip || page === targetIndex.current) return
 
+    targetIndex.current = page
     const width = strip.clientWidth
     const distance = Math.abs(strip.scrollLeft - page * width)
-    if (animate && width && distance <= width && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      strip.scrollTo({ left: page * width, behavior: 'smooth' })
-    } else {
-      strip.scrollLeft = page * width
+    const smooth = animate && !programmaticScroll.current && distance <= width &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!width) {
       selectPage(page)
+      return
     }
+
+    pageWidth.current = width
+    programmaticScroll.current = true
+    strip.style.scrollSnapType = 'none'
+    // A watchdog also covers Safari versions that advertise scrollend but miss an interrupted scroll.
+    waitForScrollEnd(strip, hasScrollEnd.current ? 700 : scrollIdleMs)
+    strip.scrollTo({ left: page * width, behavior: smooth ? 'smooth' : 'instant' })
+    if (!smooth) selectPage(page)
+    if (distance <= alignedTolerance) finishScroll(strip)
+  }
+
+  function turnPage(offset: number, animate: boolean) {
+    goToPage(targetIndex.current + offset, animate)
   }
 
   async function backToLibrary() {
@@ -107,27 +173,61 @@ export function Reader({ comic, onBack }: { comic: Comic; onBack: () => void }) 
         onScroll={event => {
           const strip = event.currentTarget
           if (!pageWidth.current || strip.clientWidth !== pageWidth.current) return
-          const page = Math.round(strip.scrollLeft / pageWidth.current)
-          selectPage(Math.max(0, Math.min(page, pageCount - 1)))
+          if (!programmaticScroll.current) {
+            targetIndex.current = clampPage(Math.round(strip.scrollLeft / pageWidth.current), pageCount)
+            selectPage(targetIndex.current)
+          }
+          if (!hasScrollEnd.current) waitForScrollEnd(strip)
         }}
         onPointerDown={event => {
-          if (event.isPrimary && event.currentTarget.contains(event.target as Node)) {
-            tap.current = { x: event.clientX, y: event.clientY, scrollLeft: event.currentTarget.scrollLeft }
+          if (event.isPrimary && event.button === 0 && event.currentTarget.contains(event.target as Node)) {
+            tap.current = { x: event.clientX, y: event.clientY }
           }
         }}
-        onPointerCancel={() => { tap.current = null }}
-        onClickCapture={event => {
+        onPointerMove={event => {
+          const start = tap.current
+          if (event.isPrimary && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) tap.current = null
+        }}
+        onPointerCancel={event => {
           if (!event.currentTarget.contains(event.target as Node)) return
+          tap.current = null
+          handScrollToGesture(event.currentTarget)
+        }}
+        onWheel={event => {
+          if (event.deltaX && event.currentTarget.contains(event.target as Node)) handScrollToGesture(event.currentTarget)
+        }}
+        onTouchStart={event => {
+          if (event.currentTarget.contains(event.target as Node)) touching.current = true
+        }}
+        onTouchEnd={event => {
+          if (!event.currentTarget.contains(event.target as Node) || event.touches.length) return
+          touching.current = false
+          if (!hasScrollEnd.current) waitForScrollEnd(event.currentTarget)
+        }}
+        onTouchCancel={event => {
+          if (!event.currentTarget.contains(event.target as Node)) return
+          touching.current = false
+          tap.current = null
+          handScrollToGesture(event.currentTarget)
+          if (!hasScrollEnd.current) waitForScrollEnd(event.currentTarget)
+        }}
+        onPointerUp={event => {
+          if (!event.isPrimary || !event.currentTarget.contains(event.target as Node)) return
           const start = tap.current
           tap.current = null
-          if (event.detail > 0 && (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10 ||
-            Math.abs(event.currentTarget.scrollLeft - start.scrollLeft) > 10)) event.stopPropagation()
+          if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) return
+          const { left, width } = event.currentTarget.getBoundingClientRect()
+          if (!width) return
+          const position = (event.clientX - left) / width
+          if (position < 0.25) turnPage(-1, true)
+          else if (position >= 0.75) turnPage(1, true)
+          else setPanelsVisible(visible => !visible)
         }}
         onKeyDown={event => {
           if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
           event.preventDefault()
           event.currentTarget.focus({ preventScroll: true })
-          goToPage(index + (event.key === 'ArrowLeft' ? -1 : 1), false)
+          turnPage(event.key === 'ArrowLeft' ? -1 : 1, false)
         }}
       >
         {Array.from({ length: pageCount }, (_, page) => (
@@ -136,12 +236,12 @@ export function Reader({ comic, onBack }: { comic: Comic; onBack: () => void }) 
               thumbnail={thumbnailStrip?.children.item(page - first) ?? null} onSelect={goToPage} />}
             {page === index && <div className="reader-tap-zones">
               <button type="button" aria-label="Предыдущая страница" disabled={index === 0}
-                onClick={event => goToPage(index - 1, event.detail > 0)} />
+                onClick={() => turnPage(-1, false)} />
               <button type="button" aria-label={panelsVisible ? 'Скрыть панели чтения' : 'Показать панели чтения'}
                 aria-controls="reader-header reader-controls" aria-expanded={panelsVisible}
                 onClick={() => setPanelsVisible(visible => !visible)} />
               <button type="button" aria-label="Следующая страница" disabled={index + 1 === pageCount}
-                onClick={event => goToPage(index + 1, event.detail > 0)} />
+                onClick={() => turnPage(1, false)} />
             </div>}
           </div>
         ))}

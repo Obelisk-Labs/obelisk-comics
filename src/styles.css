@@ -437,7 +437,7 @@ progress::-moz-progress-bar { background: var(--accent); }
   overflow-y: hidden;
   overscroll-behavior-x: contain;
   scroll-snap-type: x mandatory;
-  touch-action: pan-x pinch-zoom;
+  touch-action: manipulation;
 }
 
 .reader-viewport:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -464,6 +464,8 @@ progress::-moz-progress-bar { background: var(--accent); }
   inset: 0;
   display: grid;
   grid-template-columns: 1fr 2fr 1fr;
+  pointer-events: none;
+  touch-action: manipulation;
 }
 
 .reader-tap-zones button {
