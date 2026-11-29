@@ -11,6 +11,8 @@
   "dependencies": {
     "@fontsource/inter": "^5.2.8",
     "@fontsource/unbounded": "^5.2.8",
+    "dexie": "^4.4.7",
+    "fflate": "^0.8.2",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

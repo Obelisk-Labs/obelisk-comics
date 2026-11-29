@@ -1,20 +1,97 @@
-const iconPaths = {
-  search: 'M16 16l4 4M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z',
-  plus: 'M12 5v14M5 12h14',
-  library: 'M4 4h4v16H4zM8 4h4v16H8zM14 5l4-1 3 15-4 1z',
-  folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
-  settings: 'M5 5v14M12 5v14M19 5v14M3 9h4M10 15h4M17 11h4',
+import { liveQuery } from 'dexie'
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
+import { ComicMenu } from './ComicMenu'
+import { ComicButton, ComicProgress, ComicTile, Cover } from './ComicTile'
+import { db, type Comic } from './db'
+import { Icon } from './Icon'
+import { importComics } from './importComics'
+import { Reader } from './Reader'
+
+const filters = [
+  { id: 'all', label: 'Все' },
+  { id: 'reading', label: 'Читаю' },
+  { id: 'new', label: 'Новые' },
+  { id: 'finished', label: 'Прочитано' },
+] as const
+
+function comicStatus(comic: Comic) {
+  if (comic.lastReadAt === null) return 'new'
+  return comic.currentPage + 1 === comic.pageCount ? 'finished' : 'reading'
 }
 
-function Icon({ name }: { name: keyof typeof iconPaths }) {
+function EmptyLibrary() {
   return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-      <path d={iconPaths[name]} />
-    </svg>
+    <div className="empty-library">
+      <svg className="comic-mark" aria-hidden="true" viewBox="0 0 128 128" fill="none">
+        <rect x="18" y="14" width="92" height="100" rx="12" />
+        <path d="M28 24h72L28 63V24Z" fill="currentColor" stroke="none" />
+        <path d="M100 35v38H30l70-38ZM28 83h72v21H28z" />
+      </svg>
+      <p>В библиотеке пока нет комиксов. Нажмите «+», чтобы добавить.</p>
+    </div>
   )
 }
 
 export function App() {
+  const input = useRef<HTMLInputElement>(null)
+  const addButton = useRef<HTMLButtonElement>(null)
+  const importing = useRef(false)
+  const visit = useRef<{ triggerId: string; scrollY: number } | null>(null)
+  const [comics, setComics] = useState<Comic[]>()
+  const [databaseError, setDatabaseError] = useState(false)
+  const [filter, setFilter] = useState<(typeof filters)[number]['id']>('all')
+  const [progress, setProgress] = useState<{ done: number; total: number }>()
+  const [report, setReport] = useState<Awaited<ReturnType<typeof importComics>>>()
+  const [reading, setReading] = useState<Comic>()
+  const [menu, setMenu] = useState<Comic>()
+
+  useEffect(() => {
+    const subscription = liveQuery(() => db.comics.orderBy('addedAt').reverse().toArray()).subscribe({
+      next: setComics,
+      error: () => setDatabaseError(true),
+    })
+    return () => subscription.unsubscribe()
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!reading && visit.current) {
+      const { triggerId, scrollY } = visit.current
+      visit.current = null
+      const trigger = document.getElementById(triggerId) ?? addButton.current
+      trigger?.focus({ preventScroll: true })
+      window.scrollTo(0, scrollY)
+    }
+  }, [reading])
+
+  async function chooseFiles(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.currentTarget.files ?? [])
+    event.currentTarget.value = ''
+    if (!files.length || importing.current) return
+
+    importing.current = true
+    setReport(undefined)
+    try {
+      setReport(await importComics(files, (done, total) => setProgress({ done, total })))
+    } catch {
+      setReport({ imported: 0, errors: ['Не удалось импортировать файлы.'] })
+    } finally {
+      importing.current = false
+      setProgress(undefined)
+    }
+  }
+
+  function openComic(comic: Comic, triggerId: string) {
+    visit.current = { triggerId, scrollY: window.scrollY }
+    setReading(comic)
+  }
+
+  if (reading) return <Reader comic={reading} onBack={() => setReading(undefined)} />
+
+  const visibleComics = comics?.filter(comic => filter === 'all' || comicStatus(comic) === filter)
+  const latest = comics?.reduce<Comic | undefined>((last, comic) => (
+    comic.lastReadAt !== null && comic.lastReadAt > (last?.lastReadAt ?? -1) ? comic : last
+  ), undefined)
+
   return (
     <div className="app">
       <header className="library-header">
@@ -23,21 +100,62 @@ export function App() {
           <button className="icon-button" type="button" aria-label="Поиск" disabled>
             <Icon name="search" />
           </button>
-          <button className="icon-button" type="button" aria-label="Импорт комиксов" disabled>
+          <button ref={addButton} className="icon-button add-button" type="button" aria-label="Импорт комиксов"
+            disabled={!!progress || databaseError} onClick={() => input.current?.click()}>
             <Icon name="plus" />
           </button>
+          <input ref={input} type="file" multiple accept=".cbz,.zip,image/*" hidden onChange={chooseFiles} />
         </div>
       </header>
 
       <main className="library" aria-labelledby="library-title">
-        <div className="empty-library">
-          <svg className="comic-mark" aria-hidden="true" viewBox="0 0 128 128" fill="none">
-            <rect x="18" y="14" width="92" height="100" rx="12" />
-            <path d="M28 24h72L28 63V24Z" fill="currentColor" stroke="none" />
-            <path d="M100 35v38H30l70-38ZM28 83h72v21H28z" />
-          </svg>
-          <p>В библиотеке пока нет комиксов</p>
+        <div className="filters" role="group" aria-label="Фильтр библиотеки">
+          {filters.map(({ id, label }) => (
+            <button key={id} type="button" className="pill" aria-pressed={filter === id} onClick={() => setFilter(id)}>
+              {label}
+            </button>
+          ))}
         </div>
+
+        <div className="import-status" aria-live="polite">
+          {progress && (
+            <div className="import-progress">
+              <label htmlFor="import-progress">Импортируем комиксы · {progress.done} из {progress.total}</label>
+              <progress id="import-progress" value={progress.done} max={progress.total} />
+            </div>
+          )}
+          {report && (
+            <div className="import-report">
+              {report.imported > 0 && <p>Комиксов добавлено — {report.imported}.</p>}
+              {report.errors.length > 0 && <ul>{report.errors.map((error, index) => <li key={index}>{error}</li>)}</ul>}
+            </div>
+          )}
+        </div>
+
+        {latest && (
+          <section className="continue-section" aria-labelledby="continue-title">
+            <h2 id="continue-title">Продолжить</h2>
+            <ComicButton id="continue-comic" className="continue-card" comic={latest} onOpen={openComic} onMenu={setMenu}>
+              <span className="continue-cover"><Cover comic={latest} /></span>
+              <span className="continue-details">
+                <span className="comic-title">{latest.title}</span>
+                <span className="comic-meta">Стр. {latest.currentPage + 1} из {latest.pageCount}</span>
+                <ComicProgress comic={latest} />
+              </span>
+              <Icon name="next" />
+            </ComicButton>
+          </section>
+        )}
+
+        {databaseError ? <p className="library-message" role="alert">Не удалось открыть библиотеку.</p> :
+          !comics ? <p className="library-message" role="status">Открываем библиотеку…</p> :
+          !comics.length ? <EmptyLibrary /> : !visibleComics?.length ? (
+            <p className="library-message" role="status">В этом разделе пока нет комиксов.</p>
+          ) : (
+            <ul className="comic-grid" aria-label="Комиксы">
+              {visibleComics.map(comic => <ComicTile key={comic.id} comic={comic} onOpen={openComic} onMenu={setMenu} />)}
+            </ul>
+          )}
       </main>
 
       <nav className="tab-bar" aria-label="Разделы приложения">
@@ -54,6 +172,11 @@ export function App() {
           Настройки
         </button>
       </nav>
+
+      {menu && <ComicMenu comic={menu} onClose={deleted => {
+        setMenu(undefined)
+        if (deleted) addButton.current?.focus()
+      }} />}
     </div>
   )
 }
