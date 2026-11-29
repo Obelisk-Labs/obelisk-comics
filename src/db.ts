@@ -1,4 +1,5 @@
 import Dexie, { type EntityTable, type Table } from 'dexie'
+import type { ComicReadingSettings } from './readingSettings'
 
 export type ComicFormat = 'CBZ' | 'ZIP' | 'IMG'
 
@@ -10,6 +11,7 @@ export interface Comic {
   addedAt: number
   lastReadAt: number | null
   currentPage: number
+  readingSettings?: ComicReadingSettings
 }
 
 interface ImageBytes {
@@ -118,5 +120,18 @@ export async function saveReadingProgress(comicId: string, currentPage: number, 
     if (comic && lastReadAt >= (comic.lastReadAt ?? 0)) {
       await db.comics.update(comicId, { currentPage, lastReadAt })
     }
+  })
+}
+
+export async function saveComicReadingSettings<K extends keyof ComicReadingSettings>(
+  comicId: string, key: K, value: ComicReadingSettings[K],
+) {
+  await db.transaction('rw', db.comics, async () => {
+    const comic = await db.comics.get(comicId)
+    if (!comic) throw new Error('Комикс не найден.')
+    const readingSettings = { ...comic.readingSettings }
+    if (value === undefined) delete readingSettings[key]
+    else readingSettings[key] = value
+    await db.comics.update(comicId, { readingSettings })
   })
 }
