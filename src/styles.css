@@ -8,7 +8,7 @@
   --control-border: #6d6d7b;
   --accent: #ff6b3d;
   --tab-bar-height: 64px;
-  --tab-bar-total-height: calc(var(--tab-bar-height) + env(safe-area-inset-bottom));
+  --tab-bar-clearance: calc(var(--tab-bar-height) + 24px + env(safe-area-inset-bottom));
 
   color-scheme: dark;
   color: var(--text);
@@ -27,6 +27,7 @@ html, body { background-color: var(--background); }
 
 body {
   margin: 0;
+  padding-top: env(safe-area-inset-top);
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
 }
@@ -69,9 +70,9 @@ button:enabled:active {
   overflow-y: auto;
 }
 
-.tabbed-app { scroll-padding-bottom: var(--tab-bar-total-height); }
+.tabbed-app { scroll-padding-bottom: var(--tab-bar-clearance); }
 
-.library-header, .library, .tab-bar-items {
+.library-header, .library {
   padding-left: max(16px, env(safe-area-inset-left));
   padding-right: max(16px, env(safe-area-inset-right));
 }
@@ -82,7 +83,7 @@ button:enabled:active {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  padding-top: calc(16px + env(safe-area-inset-top));
+  padding-top: 16px;
   padding-bottom: 16px;
   background: var(--background);
 }
@@ -123,6 +124,10 @@ h2 {
   color: var(--muted);
 }
 
+.library-header .icon-button:enabled:active, .reader-header .icon-button:enabled:active {
+  box-shadow: none;
+}
+
 .add-button:enabled {
   background: var(--accent);
   border-color: var(--accent);
@@ -141,7 +146,7 @@ h2 {
   padding-bottom: 24px;
 }
 
-.tabbed-app > .library { padding-bottom: var(--tab-bar-total-height); }
+.tabbed-app > .library { padding-bottom: var(--tab-bar-clearance); }
 
 .filters {
   display: flex;
@@ -493,27 +498,48 @@ progress::-moz-progress-bar { background: var(--accent); }
 
 .tab-bar {
   position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  inset-inline: 0;
+  bottom: calc(env(safe-area-inset-bottom) + 12px);
   z-index: 1;
-  height: var(--tab-bar-total-height);
-  padding-top: 6px;
-  padding-bottom: env(safe-area-inset-bottom);
-  border-top: 1px solid var(--border);
-  background: var(--surface);
+  width: min(300px, calc(100% - 24px));
+  height: var(--tab-bar-height);
+  margin-inline: auto;
+  padding: 5px;
+  border: 1px solid rgb(255 255 255 / 8%);
+  border-radius: 32px;
+  background: var(--surface-raised);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 50%), 0 0 0 6px rgb(16 16 20 / 60%);
 }
 
 .tab-bar-items {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
   height: 100%;
-  max-width: 40rem;
-  margin-inline: auto;
+}
+
+.tab-bar-items::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(100% / 3);
+  border-radius: 26px;
+  background: rgb(255 107 61 / 14%);
+  pointer-events: none;
+  transform: translateX(0);
+  transition: transform 200ms cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+.tab-bar-items:has(.tab:last-child[aria-current='page'])::before {
+  transform: translateX(200%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-bar-items::before { transition: none; }
 }
 
 .tab {
+  position: relative;
   display: grid;
   justify-items: center;
   align-content: center;
@@ -521,10 +547,10 @@ progress::-moz-progress-bar { background: var(--accent); }
   min-height: 52px;
   padding: 4px 0;
   border: 0;
-  border-radius: 18px;
+  border-radius: 26px;
   background: transparent;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: 0.6875rem;
   font-weight: 600;
   text-align: center;
   text-decoration: none;
@@ -533,10 +559,7 @@ progress::-moz-progress-bar { background: var(--accent); }
 
 .tab:disabled { opacity: 0.6; }
 
-.tab[aria-current='page'] {
-  background: var(--surface-raised);
-  color: var(--accent);
-}
+.tab[aria-current='page'] { color: var(--accent); }
 
 .comic-menu {
   width: min(100% - 24px, 32rem);
@@ -561,6 +584,8 @@ html:has(.reader-viewport) {
 }
 
 .reader {
+  --reader-height: calc(100dvh - env(safe-area-inset-top));
+
   position: relative;
   isolation: isolate;
   height: 100%;
@@ -597,10 +622,10 @@ html:has(.reader-viewport) {
   grid-template-columns: 44px minmax(0, 1fr) repeat(2, 44px);
   align-items: center;
   gap: 8px;
-  padding-top: calc(8px + env(safe-area-inset-top));
+  padding-top: 8px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--border);
-  background: var(--background);
+  background-color: rgb(16 16 20 / 96%);
 }
 
 .reader-header h1 {
@@ -615,13 +640,13 @@ html:has(.reader-viewport) {
 
 .reader-update {
   position: absolute;
-  inset: calc(8px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) auto max(12px, env(safe-area-inset-left));
+  inset: 8px max(12px, env(safe-area-inset-right)) auto max(12px, env(safe-area-inset-left));
   z-index: 3;
   max-width: 38rem;
   margin-inline: auto;
 }
 
-.reader-update[data-panels='true'] { top: calc(66px + env(safe-area-inset-top)); }
+.reader-update[data-panels='true'] { top: 66px; }
 
 .reader-dimmer {
   position: absolute;
@@ -678,7 +703,7 @@ html:has(.reader-viewport) {
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
-  padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+  padding-bottom: env(safe-area-inset-bottom);
   text-align: center;
   scroll-snap-align: start;
   scroll-snap-stop: always;
@@ -724,7 +749,7 @@ html:has(.reader-viewport) {
   scroll-snap-align: none;
 }
 
-.reader-feed-track .reader-page:last-child { min-height: 100dvh; }
+.reader-feed-track .reader-page:last-child { min-height: var(--reader-height); }
 
 .reader-feed-track .reader-page-content {
   position: relative;
@@ -735,8 +760,8 @@ html:has(.reader-viewport) {
 
 .reader-feed-track .reader-page-content > .reader-image-frame { position: absolute; inset: 0; }
 
-.reader[data-fit='contain'] .reader-feed-track .reader-page-content { max-height: 100dvh; }
-.reader[data-fit='height'] .reader-feed-track .reader-page-content { height: 100dvh; }
+.reader[data-fit='contain'] .reader-feed-track .reader-page-content { max-height: var(--reader-height); }
+.reader[data-fit='height'] .reader-feed-track .reader-page-content { height: var(--reader-height); }
 
 .reader-page p { padding: 12px; overflow-wrap: anywhere; }
 
