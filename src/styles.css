@@ -380,12 +380,21 @@ progress::-moz-progress-bar { background: var(--accent); }
 .delete-confirm { background: var(--accent); color: var(--background); }
 .delete-confirm:disabled { background: var(--surface-raised); color: var(--muted); }
 
+html:has(.reader-viewport) {
+  overscroll-behavior: none;
+}
+
 .reader {
   position: relative;
   isolation: isolate;
   height: 100vh;
   height: 100dvh;
   background: #000;
+  overscroll-behavior: none;
+  touch-action: pan-x;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .reader-route-message {
@@ -403,8 +412,8 @@ progress::-moz-progress-bar { background: var(--accent); }
   position: absolute;
   z-index: 1;
   inset-inline: 0;
-  padding-left: max(12px, env(safe-area-inset-left));
-  padding-right: max(12px, env(safe-area-inset-right));
+  padding-left: max(20px, env(safe-area-inset-left));
+  padding-right: max(20px, env(safe-area-inset-right));
   background: rgb(16 16 20 / 95%);
 }
 
@@ -435,9 +444,15 @@ progress::-moz-progress-bar { background: var(--accent); }
   display: flex;
   overflow-x: auto;
   overflow-y: hidden;
-  overscroll-behavior-x: contain;
+  overscroll-behavior: none;
   scroll-snap-type: x mandatory;
-  touch-action: manipulation;
+  touch-action: pan-x;
+}
+
+.reader-viewport[data-zoom-locked] {
+  overflow-x: hidden;
+  scroll-snap-type: none;
+  touch-action: none;
 }
 
 .reader-viewport:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -456,7 +471,23 @@ progress::-moz-progress-bar { background: var(--accent); }
   scroll-snap-stop: always;
 }
 
-.reader-page img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.reader-image-frame, .reader-photo {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.reader-image-frame { overflow: hidden; }
+
+.reader-photo {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  transform-origin: center;
+}
+
+.reader-photo img { width: 100%; height: 100%; min-height: 0; object-fit: contain; pointer-events: none; }
 .reader-page p { padding: 12px; overflow-wrap: anywhere; }
 
 .reader-tap-zones {

@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { loadPageImage, type Comic } from './db'
 import { Icon } from './Icon'
+import { useReaderGestures } from './useReaderGestures'
 import { useReadingProgress } from './useReadingProgress'
 import { useStoredImage } from './useStoredImage'
 
@@ -26,9 +27,13 @@ function ReaderPage({ comic, page, active, thumbnail, onSelect }: {
 
   return (
     <>
-      {url ? <img key={url} src={url} alt={`Страница ${page + 1}`} onError={onError} draggable={false} decoding="async" /> :
-        failed ? <p role="alert">«{title}» — не удалось открыть страницу {page + 1}.</p> :
-        active && <p role="status">Открываем страницу…</p>}
+      <div className="reader-image-frame">
+        <div className="reader-photo">
+          {url ? <img key={url} src={url} alt={`Страница ${page + 1}`} onError={onError} draggable={false} decoding="async" /> :
+            failed ? <p role="alert">«{title}» — не удалось открыть страницу {page + 1}.</p> :
+            active && <p role="status">Открываем страницу…</p>}
+        </div>
+      </div>
       {thumbnail && createPortal(
         <button className="reader-thumbnail" type="button" aria-label={`Перейти к странице ${page + 1}`}
           aria-current={active ? 'page' : undefined} onClick={event => onSelect(page, event.detail > 0)}>
@@ -48,9 +53,10 @@ export function Reader({ comic, onBack }: { comic: Comic; onBack: () => void }) 
   const [index, setIndex] = useState(initialPage)
   const [panelsVisible, setPanelsVisible] = useState(true)
   const [thumbnailStrip, setThumbnailStrip] = useState<HTMLDivElement | null>(null)
+  const reader = useRef<HTMLDivElement>(null)
   const viewport = useRef<HTMLElement>(null)
   const pageWidth = useRef(0)
-  const tap = useRef<{ x: number; y: number } | null>(null)
+  const mouse = useRef<{ x: number; y: number; lastX: number; lastY: number; moved: boolean } | null>(null)
   const programmaticScroll = useRef(false)
   const hasScrollEnd = useRef(false)
   const scrollTimer = useRef<number | undefined>(undefined)
@@ -70,7 +76,7 @@ export function Reader({ comic, onBack }: { comic: Comic; onBack: () => void }) 
   const finishScroll = useCallback((strip: HTMLElement) => {
     if (touching.current && !programmaticScroll.current) return
     const width = pageWidth.current
-    if (!width || strip.clientWidth !== width) return
+    if (!width || strip.clientWidth !== width || strip.hasAttribute('data-zoom-locked')) return
 
     window.clearTimeout(scrollTimer.current)
     const page = programmaticScroll.current ? targetIndex.current : clampPage(Math.round(strip.scrollLeft / width), pageCount)
@@ -85,11 +91,30 @@ export function Reader({ comic, onBack }: { comic: Comic; onBack: () => void }) 
     selectPage(page)
   }, [pageCount, selectPage])
 
+  const gestures = useReaderGestures(reader, viewport, {
+    currentPage: () => currentPage.current,
+    alignPage: () => {
+      const strip = viewport.current
+      if (!strip?.clientWidth) return
+      pageWidth.current = strip.clientWidth
+      programmaticScroll.current = true
+      finishScroll(strip)
+    },
+    turnPage: offset => turnPage(offset, true),
+    togglePanels: () => setPanelsVisible(visible => !visible),
+    nativeDrag: () => { if (viewport.current) handScrollToGesture(viewport.current) },
+    touchChanged: active => {
+      touching.current = active
+      if (!active && !hasScrollEnd.current && viewport.current) waitForScrollEnd(viewport.current)
+    },
+  })
+
   useLayoutEffect(() => {
     const strip = viewport.current
     if (!strip) return
     const fitPage = () => {
       if (!strip.clientWidth || strip.clientWidth === pageWidth.current) return
+      if (gestures.isLocked()) gestures.reset()
       pageWidth.current = strip.clientWidth
       programmaticScroll.current = true
       finishScroll(strip)
@@ -127,6 +152,8 @@ export function Reader({ comic, onBack }: { comic: Comic; onBack: () => void }) 
     const strip = viewport.current
     if (!strip || page === targetIndex.current) return
 
+    if (gestures.isLocked()) gestures.reset()
+    else gestures.clearTap()
     targetIndex.current = page
     const width = strip.clientWidth
     const distance = Math.abs(strip.scrollLeft - page * width)
@@ -148,7 +175,7 @@ export function Reader({ comic, onBack }: { comic: Comic; onBack: () => void }) 
   }
 
   function turnPage(offset: number, animate: boolean) {
-    goToPage(targetIndex.current + offset, animate)
+    if (!gestures.isLocked()) goToPage(targetIndex.current + offset, animate)
   }
 
   async function backToLibrary() {
@@ -159,7 +186,7 @@ export function Reader({ comic, onBack }: { comic: Comic; onBack: () => void }) 
   }
 
   return (
-    <div className="reader">
+    <div ref={reader} className="reader">
       <header id="reader-header" className="reader-header" hidden={!panelsVisible}>
         <button type="button" className="icon-button" aria-label="Вернуться в библиотеку" onClick={backToLibrary} autoFocus>
           <Icon name="back" />
@@ -172,7 +199,7 @@ export function Reader({ comic, onBack }: { comic: Comic; onBack: () => void }) 
       <main ref={viewport} className="reader-viewport" aria-label={`Чтение — ${title}`} tabIndex={0}
         onScroll={event => {
           const strip = event.currentTarget
-          if (!pageWidth.current || strip.clientWidth !== pageWidth.current) return
+          if (!pageWidth.current || strip.clientWidth !== pageWidth.current || gestures.isLocked()) return
           if (!programmaticScroll.current) {
             targetIndex.current = clampPage(Math.round(strip.scrollLeft / pageWidth.current), pageCount)
             selectPage(targetIndex.current)
@@ -180,50 +207,63 @@ export function Reader({ comic, onBack }: { comic: Comic; onBack: () => void }) 
           if (!hasScrollEnd.current) waitForScrollEnd(strip)
         }}
         onPointerDown={event => {
-          if (event.isPrimary && event.button === 0 && event.currentTarget.contains(event.target as Node)) {
-            tap.current = { x: event.clientX, y: event.clientY }
-          }
+          if (event.pointerType === 'touch' || !event.isPrimary || event.button !== 0 ||
+            !event.currentTarget.contains(event.target as Node)) return
+          const { clientX: x, clientY: y } = event
+          mouse.current = { x, y, lastX: x, lastY: y, moved: false }
         }}
         onPointerMove={event => {
-          const start = tap.current
-          if (event.isPrimary && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) tap.current = null
+          const start = mouse.current
+          if (event.pointerType === 'touch' || !event.isPrimary || !start) return
+          if (!start.moved && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) {
+            start.moved = true
+            gestures.clearTap()
+          }
+          if (!start.moved) return
+          gestures.panBy(event.clientX - start.lastX, event.clientY - start.lastY)
+          start.lastX = event.clientX
+          start.lastY = event.clientY
         }}
         onPointerCancel={event => {
-          if (!event.currentTarget.contains(event.target as Node)) return
-          tap.current = null
-          handScrollToGesture(event.currentTarget)
+          if (event.pointerType === 'touch' || !event.currentTarget.contains(event.target as Node)) return
+          mouse.current = null
+          if (!gestures.isLocked()) handScrollToGesture(event.currentTarget)
         }}
         onWheel={event => {
-          if (event.deltaX && event.currentTarget.contains(event.target as Node)) handScrollToGesture(event.currentTarget)
-        }}
-        onTouchStart={event => {
-          if (event.currentTarget.contains(event.target as Node)) touching.current = true
-        }}
-        onTouchEnd={event => {
-          if (!event.currentTarget.contains(event.target as Node) || event.touches.length) return
-          touching.current = false
-          if (!hasScrollEnd.current) waitForScrollEnd(event.currentTarget)
-        }}
-        onTouchCancel={event => {
-          if (!event.currentTarget.contains(event.target as Node)) return
-          touching.current = false
-          tap.current = null
-          handScrollToGesture(event.currentTarget)
-          if (!hasScrollEnd.current) waitForScrollEnd(event.currentTarget)
+          if (event.deltaX && !gestures.isLocked() && event.currentTarget.contains(event.target as Node)) {
+            handScrollToGesture(event.currentTarget)
+          }
         }}
         onPointerUp={event => {
-          if (!event.isPrimary || !event.currentTarget.contains(event.target as Node)) return
-          const start = tap.current
-          tap.current = null
-          if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) return
-          const { left, width } = event.currentTarget.getBoundingClientRect()
-          if (!width) return
-          const position = (event.clientX - left) / width
-          if (position < 0.25) turnPage(-1, true)
-          else if (position >= 0.75) turnPage(1, true)
-          else setPanelsVisible(visible => !visible)
+          if (event.pointerType === 'touch' || !event.isPrimary || !event.currentTarget.contains(event.target as Node)) return
+          const start = mouse.current
+          mouse.current = null
+          if (start && !start.moved && Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 10) {
+            gestures.tap({ x: event.clientX, y: event.clientY })
+          }
         }}
         onKeyDown={event => {
+          if (event.key === '+' || event.key === '=') {
+            event.preventDefault()
+            if (!gestures.isLocked()) {
+              const rect = event.currentTarget.getBoundingClientRect()
+              gestures.zoomAt({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
+            }
+            return
+          }
+          if (event.key === '0' && gestures.isLocked()) {
+            event.preventDefault()
+            gestures.reset()
+            return
+          }
+          if (gestures.zoomed && event.key.startsWith('Arrow')) {
+            event.preventDefault()
+            if (event.key === 'ArrowLeft') gestures.panBy(48, 0)
+            if (event.key === 'ArrowRight') gestures.panBy(-48, 0)
+            if (event.key === 'ArrowUp') gestures.panBy(0, 48)
+            if (event.key === 'ArrowDown') gestures.panBy(0, -48)
+            return
+          }
           if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
           event.preventDefault()
           event.currentTarget.focus({ preventScroll: true })
@@ -235,12 +275,12 @@ export function Reader({ comic, onBack }: { comic: Comic; onBack: () => void }) 
             {page >= first && page <= last && <ReaderPage comic={comic} page={page} active={page === index}
               thumbnail={thumbnailStrip?.children.item(page - first) ?? null} onSelect={goToPage} />}
             {page === index && <div className="reader-tap-zones">
-              <button type="button" aria-label="Предыдущая страница" disabled={index === 0}
+              <button type="button" aria-label="Предыдущая страница" disabled={index === 0 || gestures.zoomed}
                 onClick={() => turnPage(-1, false)} />
               <button type="button" aria-label={panelsVisible ? 'Скрыть панели чтения' : 'Показать панели чтения'}
                 aria-controls="reader-header reader-controls" aria-expanded={panelsVisible}
                 onClick={() => setPanelsVisible(visible => !visible)} />
-              <button type="button" aria-label="Следующая страница" disabled={index + 1 === pageCount}
+              <button type="button" aria-label="Следующая страница" disabled={index + 1 === pageCount || gestures.zoomed}
                 onClick={() => turnPage(1, false)} />
             </div>}
           </div>
