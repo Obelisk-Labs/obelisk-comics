@@ -1,5 +1,5 @@
 import type { ArchiveResult } from './archive.worker'
-import { saveComic, type ComicFormat } from './db'
+import { cloudFileLimit, saveComic, type ComicFormat } from './db'
 import { byPageName, imageType } from './images'
 
 async function detectFileType(file: File) {
@@ -12,8 +12,8 @@ async function detectFileType(file: File) {
   return imageType(new Uint8Array(header)) ?? (header.byteLength && file.type.startsWith('image/') ? file.type : undefined)
 }
 
-function extractArchive(file: File) {
-  return new Promise<Blob[]>((resolve, reject) => {
+function archiveJob(input: Blob | { pack: Blob[] }) {
+  return new Promise<Exclude<ArchiveResult, { error: string }>>((resolve, reject) => {
     let worker: Worker
     try {
       worker = new Worker(new URL('./archive.worker.ts', import.meta.url), { type: 'module' })
@@ -30,16 +30,27 @@ function extractArchive(file: File) {
     worker.onmessage = ({ data }: MessageEvent<ArchiveResult>) => {
       worker.terminate()
       if ('error' in data) reject(new Error(data.error))
-      else resolve(data.pages)
+      else resolve(data)
     }
     try {
-      worker.postMessage(file)
+      worker.postMessage(input)
     } catch {
       handleError()
     }
   })
 }
 
+export async function extractArchive(file: Blob) {
+  const result = await archiveJob(file)
+  if (!('pages' in result)) throw new Error('Не удалось распаковать архив.')
+  return result
+}
+
+export async function packArchive(pages: Blob[]) {
+  const result = await archiveJob({ pack: pages })
+  if (!('packed' in result)) throw new Error('Не удалось создать CBZ.')
+  return { buffer: result.packed, sha256: result.sha256 }
+}
 function drawCover(image: ImageBitmap | HTMLImageElement, width: number, height: number) {
   const canvas = document.createElement('canvas')
   canvas.width = Math.min(300, width)
@@ -83,10 +94,11 @@ function titleFrom(name: string) {
   return name.replace(/\.[^.]+$/, '').trim() || 'Без названия'
 }
 
-async function save(title: string, format: ComicFormat, pages: Blob[]) {
+async function save(title: string, format: ComicFormat, pages: Blob[], ownerId?: string,
+  source?: { buffer?: ArrayBuffer; sha256?: string; size: number }) {
   const cover = await createCover(pages[0])
   try {
-    await saveComic(title, format, pages, cover)
+    await saveComic(title, format, pages, cover, source, ownerId)
   } catch (error) {
     throw new Error(error instanceof Error && error.name === 'QuotaExceededError'
       ? 'На устройстве не хватает места.'
@@ -94,7 +106,7 @@ async function save(title: string, format: ComicFormat, pages: Blob[]) {
   }
 }
 
-export async function importComics(files: File[], onProgress: (done: number, total: number) => void) {
+export async function importComics(files: File[], onProgress: (done: number, total: number) => void, ownerId?: string) {
   const images: { name: string; blob: Blob }[] = []
   const errors: string[] = []
   let imported = 0
@@ -112,9 +124,11 @@ export async function importComics(files: File[], onProgress: (done: number, tot
         continue
       }
 
-      const pages = await extractArchive(file)
+      const { pages, sha256 } = await extractArchive(file)
       // CBZ and ZIP share a signature. The suffix only sets the library badge.
-      await save(titleFrom(file.name), /\.cbz$/i.test(file.name) ? 'CBZ' : 'ZIP', pages)
+      await save(titleFrom(file.name), /\.cbz$/i.test(file.name) ? 'CBZ' : 'ZIP', pages, ownerId, {
+        sha256, size: file.size, buffer: file.size <= cloudFileLimit ? await file.arrayBuffer() : undefined,
+      })
       imported++
     } catch (error) {
       errors.push(`${file.name} — ${error instanceof Error ? error.message : 'Не удалось импортировать файл.'}`)
@@ -126,7 +140,7 @@ export async function importComics(files: File[], onProgress: (done: number, tot
     images.sort((a, b) => byPageName(a.name, b.name))
     const title = titleFrom(images[0].name)
     try {
-      await save(title, 'IMG', images.map(image => image.blob))
+      await save(title, 'IMG', images.map(image => image.blob), ownerId)
       imported++
     } catch (error) {
       errors.push(`${title} — ${error instanceof Error ? error.message : 'Не удалось импортировать изображения.'}`)

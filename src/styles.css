@@ -943,3 +943,20 @@ html:has(.reader-viewport) {
   :root { scrollbar-color: auto; }
   .tab[aria-current='page'] { color: LinkText; }
 }
+
+.cloud-badge {
+  position: absolute;
+  right: 4px;
+  bottom: 8px;
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--text);
+}
+
+.cloud-badge svg { width: 16px; height: 16px; }
+.cloud-download { display: grid; width: min(80vw, 24rem); gap: 12px; text-align: center; }
+.cloud-settings button { text-align: start; }

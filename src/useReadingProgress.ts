@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { saveReadingProgress } from './db'
+import { flushCloudProgress } from './cloud/library'
 
 export function useReadingProgress(comicId: string, initialPage: number) {
   const pending = useRef<{ page: number; time: number } | undefined>(undefined)
@@ -7,7 +8,7 @@ export function useReadingProgress(comicId: string, initialPage: number) {
   const writing = useRef(Promise.resolve())
   const [failed, setFailed] = useState(false)
 
-  const flush = useCallback(() => {
+  const persist = useCallback(() => {
     window.clearTimeout(timer.current)
     const next = pending.current
     if (next) {
@@ -22,11 +23,13 @@ export function useReadingProgress(comicId: string, initialPage: number) {
     return writing.current
   }, [comicId])
 
+  const flush = useCallback(() => persist().then(() => { flushCloudProgress(comicId) }), [comicId, persist])
+
   const schedule = useCallback((page: number) => {
     pending.current = { page, time: Date.now() }
     window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(flush, 300)
-  }, [flush])
+    timer.current = window.setTimeout(persist, 300)
+  }, [persist])
 
   useEffect(() => {
     schedule(initialPage)

@@ -15,8 +15,9 @@ function formatBytes(bytes: number) {
   return `${formatSize.format(bytes)} ${units[unit]}`
 }
 
-export function Settings({ notices, comicCount, importing, clearing, restarting, onClear }: {
+export function Settings({ notices, cloudPanel, comicCount, importing, clearing, restarting, onClear }: {
   notices: ReactNode
+  cloudPanel?: ReactNode
   comicCount: number | undefined
   importing: boolean
   clearing: boolean
@@ -82,9 +83,10 @@ export function Settings({ notices, comicCount, importing, clearing, restarting,
           setError(false)
           setConfirming(true)
         }}>Очистить библиотеку</button>
-      {importing && <p className="settings-detail">Импорт ещё идёт.</p>}
+      {importing && <p className="settings-detail">Загрузка ещё идёт.</p>}
       {cleared && !comicCount && <p role="status">Библиотека очищена.</p>}
     </section>
+    {cloudPanel}
     <section className="settings-card" aria-labelledby="about-heading">
       <h2 id="about-heading">О приложении</h2>
       <dl className="settings-metrics"><div><dt>Версия</dt><dd>{version}</dd></div></dl>

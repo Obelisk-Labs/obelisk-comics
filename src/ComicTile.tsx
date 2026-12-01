@@ -4,11 +4,30 @@ import { Icon } from './Icon'
 import { useStoredImage } from './useStoredImage'
 
 export function Cover({ comic, lazy = false }: { comic: Comic; lazy?: boolean }) {
-  const { id, title } = comic
-  const load = useCallback(() => loadCover(id), [id])
+  const { id, title, coverReady } = comic
+  const load = useCallback(() => {
+    if (coverReady === false) return Promise.reject(new Error('Обложка загружается.'))
+    return loadCover(id)
+  }, [id, coverReady])
   const { url, failed, onError } = useStoredImage(load)
   if (failed) return <span className="cover-fallback" aria-hidden="true">{title}</span>
   return url ? <img key={url} src={url} alt="" loading={lazy ? 'lazy' : 'eager'} decoding="async" draggable={false} onError={onError} /> : null
+}
+
+export function SyncBadge({ comic, progress }: { comic: Comic; progress?: number }) {
+  const status = comic.syncStatus ?? 'local'
+  const uploading = status === 'uploading' && progress !== undefined
+  const label = uploading ? (progress ? `Загрузка в облако: ${Math.round(progress * 100)}%` : 'Загружаем в облако') :
+    status === 'synced' ? 'В облаке' : status === 'too_large' ? 'Только на этом устройстве' :
+      status === 'queued' || status === 'uploading' ? 'Ожидает отправки' :
+        status === 'error' ? comic.syncError ?? 'Ошибка синхронизации' : 'На устройстве'
+  return <span className="cloud-badge" role="img" aria-label={label} title={label}>
+    {uploading ? <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+      <circle cx="12" cy="12" r="8" opacity=".3" strokeWidth="2" />
+      <circle cx="12" cy="12" r="8" pathLength="100" strokeDasharray={`${progress ? progress * 100 : 20} 100`}
+        strokeWidth="2" transform="rotate(-90 12 12)" />
+    </svg> : <Icon name={status === 'synced' ? 'cloud' : 'cloudOff'} />}
+  </span>
 }
 
 export function ComicProgress({ comic }: { comic: Comic }) {
@@ -76,17 +95,19 @@ export function ComicButton({ comic, onOpen, onMenu, id, className, children }: 
   )
 }
 
-export function ComicTile({ comic, onOpen, onMenu }: TileProps) {
+export function ComicTile({ comic, onOpen, onMenu, uploadProgress }: TileProps & { uploadProgress?: number }) {
   return (
     <li className="comic-tile">
       <ComicButton id={`comic-${comic.id}`} className="comic-open" comic={comic} onOpen={onOpen} onMenu={onMenu}>
         <span className="comic-cover">
           <Cover comic={comic} lazy />
           <span className="format-badge">{comic.format}</span>
+          <SyncBadge comic={comic} progress={uploadProgress} />
           <ComicProgress comic={comic} />
         </span>
         <span className="comic-title">{comic.title}</span>
         <span className="comic-meta">{comic.pageCount} стр.</span>
+        {comic.syncStatus === 'too_large' && <span className="comic-meta">Только на этом устройстве</span>}
       </ComicButton>
       <button className="icon-button comic-more" type="button" aria-label={`Действия: ${comic.title}`} aria-haspopup="dialog" onClick={() => onMenu(comic)}>
         <Icon name="more" />

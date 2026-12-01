@@ -16,6 +16,17 @@ function configureSupabase() {
 
 export const supabase = configureSupabase()
 
+export function createCloudClient(getToken: () => string, signal: AbortSignal) {
+  if (!url || !key) throw new Error('Облако не настроено.')
+  return {
+    url,
+    client: createClient(url, key, {
+      accessToken: async () => getToken(),
+      global: { fetch: (input, init) => fetch(input, { ...init, signal }) },
+    }),
+  }
+}
+
 export function authErrorMessage(error: unknown, verifying = false) {
   if (!navigator.onLine || (isAuthRetryableFetchError(error) && !error.status)) {
     return 'Нет связи с сервером. Проверьте подключение к интернету и попробуйте ещё раз.'

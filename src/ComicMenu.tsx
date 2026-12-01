@@ -1,13 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
-import { deleteComic, type Comic } from './db'
+import { db, deleteComic, evictComic, type Comic } from './db'
+import { downloadComic, queueCloudDeletion } from './cloud/library'
+import { cloudError } from './cloud/storage'
 
-export function ComicMenu({ comic, onClose }: { comic: Comic; onClose: (deleted?: boolean) => void }) {
+type Removal = 'local' | 'device' | 'everywhere'
+
+export function ComicMenu({ comic, ownerId, onClose }: {
+  comic: Comic
+  ownerId?: string
+  onClose: (deleted?: boolean) => void
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
   const deleted = useRef(false)
-  const [confirm, setConfirm] = useState(false)
+  const [confirm, setConfirm] = useState<Removal>()
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState('')
+  const [progress, setProgress] = useState<number>()
+  const cloud = !!comic.cloudId
+  const owns = cloud && !!ownerId && ownerId === comic.ownerId
 
   useEffect(() => {
     dialog.current?.showModal()
@@ -16,40 +27,60 @@ export function ComicMenu({ comic, onClose }: { comic: Comic; onClose: (deleted?
   useEffect(() => { if (confirm) cancel.current?.focus() }, [confirm])
 
   async function remove() {
-    if (!confirm) {
-      setConfirm(true)
-      return
-    }
-
     setBusy(true)
-    setError(false)
+    setError('')
     try {
-      await deleteComic(comic.id)
-      deleted.current = true
+      const current = await db.comics.get(comic.id)
+      if (current?.syncStatus === 'uploading' && ownerId === current.ownerId) throw new Error('Дождитесь окончания загрузки в облако.')
+      if (confirm === 'device') await evictComic(comic.id)
+      else if (confirm === 'everywhere') await queueCloudDeletion(comic)
+      else await deleteComic(comic.id)
+      deleted.current = confirm !== 'device'
       dialog.current?.close()
-    } catch {
-      setError(true)
+    } catch (error) {
+      setError(cloudError(error))
       setBusy(false)
     }
   }
 
-  return (
-    <dialog ref={dialog} className="comic-menu" aria-labelledby="menu-title" aria-busy={busy}
-      onCancel={event => {
-        event.preventDefault()
-        if (!busy) dialog.current?.close()
-      }}
-      onClose={() => onClose(deleted.current)}
-    >
-      <h2 id="menu-title">{confirm ? 'Удалить комикс?' : comic.title}</h2>
-      {confirm && <p>«{comic.title}» и его прогресс чтения будут удалены с этого устройства.</p>}
-      {error && <p role="alert">Не удалось удалить комикс. Попробуйте ещё раз.</p>}
-      <div className="menu-actions">
-        <button ref={cancel} className="pill" type="button" disabled={busy} onClick={() => dialog.current?.close()}>Отмена</button>
-        <button className={confirm ? 'pill delete-confirm' : 'pill delete-action'} type="button" disabled={busy} onClick={remove}>
-          {busy ? 'Удаляем…' : 'Удалить'}
-        </button>
-      </div>
-    </dialog>
-  )
+  async function download() {
+    setBusy(true)
+    setProgress(0)
+    setError('')
+    try {
+      await downloadComic(comic, setProgress)
+      dialog.current?.close()
+    } catch (error) {
+      setError(cloudError(error))
+      setBusy(false)
+      setProgress(undefined)
+    }
+  }
+
+  const description = confirm === 'device' ? 'Страницы будут удалены с этого устройства. Комикс останется в облаке.' :
+    confirm === 'everywhere' ? 'Комикс будет удалён из облачной библиотеки и с этого устройства.' :
+      'Комикс и его прогресс чтения будут удалены с этого устройства.'
+
+  return <dialog ref={dialog} className="comic-menu" aria-labelledby="menu-title" aria-busy={busy}
+    onCancel={event => {
+      event.preventDefault()
+      if (!busy) dialog.current?.close()
+    }}
+    onClose={() => onClose(deleted.current)}
+  >
+    <h2 id="menu-title">{confirm ? 'Удалить комикс?' : comic.title}</h2>
+    {confirm && <p>{description}</p>}
+    {(error || comic.syncError) && <p role="alert">{error || comic.syncError}</p>}
+    {progress !== undefined && <progress aria-label="Загрузка комикса" value={progress} max={1} />}
+    <div className="menu-actions">
+      <button ref={cancel} className="pill" type="button" disabled={busy} onClick={() => dialog.current?.close()}>Отмена</button>
+      {confirm ? <button className="pill delete-confirm" type="button" disabled={busy} onClick={remove}>
+        {busy ? 'Удаляем…' : 'Удалить всё'}
+      </button> : cloud ? <>
+        {owns && !comic.fileDownloaded && !comic.deletePending && <button className="pill" type="button" disabled={busy} onClick={download}>Скачать для офлайна</button>}
+        {comic.fileDownloaded && <button className="pill" type="button" disabled={busy} onClick={() => setConfirm('device')}>Удалить с устройства</button>}
+        {owns && <button className="pill delete-action" type="button" disabled={busy} onClick={() => setConfirm('everywhere')}>Удалить везде</button>}
+      </> : <button className="pill delete-action" type="button" disabled={busy} onClick={() => setConfirm('local')}>Удалить</button>}
+    </div>
+  </dialog>
 }

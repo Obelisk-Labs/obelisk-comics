@@ -3,12 +3,14 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { AccountPage } from './AccountPage'
 import { UpdateNotice, useAppUpdate } from './AppUpdate'
 import { ComicMenu } from './ComicMenu'
-import { ComicButton, ComicProgress, ComicTile, Cover } from './ComicTile'
+import { ComicButton, ComicProgress, ComicTile, Cover, SyncBadge } from './ComicTile'
+import { CloudSettings } from './cloud/CloudSettings'
+import { OpenComic } from './cloud/OpenComic'
+import { retryCloud, useCloudLibrary, wakeCloud } from './cloud/library'
 import { clearLibrary, listComics, type Comic } from './db'
 import { Icon } from './Icon'
 import { importComics } from './importComics'
 import { supabase } from './lib/supabase'
-import { Reader } from './Reader'
 import { Settings } from './Settings'
 
 const filters = [
@@ -20,7 +22,7 @@ const filters = [
 
 function comicStatus(comic: Comic) {
   if (comic.lastReadAt === null) return 'new'
-  return comic.currentPage + 1 === comic.pageCount ? 'finished' : 'reading'
+  return (comic.finished ?? comic.currentPage + 1 === comic.pageCount) ? 'finished' : 'reading'
 }
 
 function readRoute(hash = window.location.hash) {
@@ -71,7 +73,10 @@ export function App() {
   const clearingRef = useRef(false)
   const [clearing, setClearing] = useState(false)
   const visit = useRef<{ triggerId: string; scrollTop: number } | null>(null)
-  const [comics, setComics] = useState<Comic[]>()
+  const [allComics, setComics] = useState<Comic[]>()
+  const cloud = useCloudLibrary()
+  const comics = allComics?.filter(comic => !comic.deletePending &&
+    (comic.fileDownloaded !== false || comic.ownerId === cloud.ownerId))
   const [databaseError, setDatabaseError] = useState(false)
   const [filter, setFilter] = useState<(typeof filters)[number]['id']>('all')
   const [progress, setProgress] = useState<{ done: number; total: number }>()
@@ -97,7 +102,7 @@ export function App() {
 
   useEffect(() => {
     const subscription = liveQuery(listComics).subscribe({
-      next: setComics,
+      next: items => { setComics(items); wakeCloud() },
       error: () => setDatabaseError(true),
     })
     return () => subscription.unsubscribe()
@@ -144,7 +149,7 @@ export function App() {
   }
 
   async function eraseLibrary() {
-    if (importing.current || clearingRef.current || update.restarting) throw new Error('Другая операция ещё выполняется.')
+    if (importing.current || clearingRef.current || update.restarting || cloud.uploadId) throw new Error('Другая операция ещё выполняется.')
     clearingRef.current = true
     setClearing(true)
     try {
@@ -153,6 +158,7 @@ export function App() {
       setSearchOpen(false)
       setFilter('all')
       setReport(undefined)
+      retryCloud()
     } finally {
       clearingRef.current = false
       setClearing(false)
@@ -167,7 +173,7 @@ export function App() {
     importing.current = true
     setReport(undefined)
     try {
-      setReport(await importComics(files, (done, total) => setProgress({ done, total })))
+      setReport(await importComics(files, (done, total) => setProgress({ done, total }), cloud.ownerId))
     } catch {
       setReport({ imported: 0, errors: ['Не удалось импортировать файлы.'] })
     } finally {
@@ -190,7 +196,8 @@ export function App() {
 
   if (readingId) {
     const comic = comics?.find(item => item.id === readingId)
-    if (comic) return <Reader key={comic.id} comic={comic} onBack={backToLibrary} update={update} updatesBlocked={updatesBlocked} />
+    if (comic) return <OpenComic key={comic.id} comic={comic} ownerId={cloud.ownerId} ready={cloud.ready}
+      onBack={backToLibrary} update={update} updatesBlocked={updatesBlocked} />
 
     const error = databaseError || !!comics
     return <main className="reader reader-route-message">
@@ -242,7 +249,9 @@ export function App() {
         </div>}
       </header>
 
-      {settingsPage ? <Settings notices={notices} comicCount={comics?.length} importing={!!progress}
+      {settingsPage ? <Settings notices={notices} comicCount={comics?.length} importing={!!progress || !!cloud.uploadId}
+        cloudPanel={cloud.ownerId && <CloudSettings key={cloud.ownerId} comics={allComics ?? []}
+          ownerId={cloud.ownerId} usedBytes={cloud.usedBytes} error={cloud.error} />}
         clearing={clearing} restarting={update.restarting} onClear={eraseLibrary} /> : <main className="library" aria-labelledby="library-title">
         {notices}
         <div className="library-search" id="library-search" role="search" hidden={!searchOpen}>
@@ -295,7 +304,10 @@ export function App() {
           <section className="continue-section" aria-labelledby="continue-title">
             <h2 id="continue-title">Продолжить</h2>
             <ComicButton id="continue-comic" className="continue-card" comic={latest} onOpen={openComic} onMenu={setMenu}>
-              <span className="continue-cover"><Cover comic={latest} /></span>
+              <span className="continue-cover">
+                <Cover comic={latest} />
+                <SyncBadge comic={latest} progress={cloud.uploadId === latest.id ? cloud.uploadProgress : undefined} />
+              </span>
               <span className="continue-details">
                 <span className="comic-title">{latest.title}</span>
                 <span className="comic-meta">Стр. {latest.currentPage + 1} из {latest.pageCount}</span>
@@ -312,7 +324,8 @@ export function App() {
             <p className="library-message" role={normalizedQuery ? undefined : 'status'}>{normalizedQuery ? 'По этому запросу ничего не найдено.' : 'В этом разделе пока нет комиксов.'}</p>
           ) : (
             <ul className="comic-grid" aria-label={normalizedQuery ? 'Результаты поиска' : 'Комиксы'}>
-              {visibleComics.map(comic => <ComicTile key={comic.id} comic={comic} onOpen={openComic} onMenu={setMenu} />)}
+              {visibleComics.map(comic => <ComicTile key={comic.id} comic={comic} onOpen={openComic} onMenu={setMenu}
+                uploadProgress={cloud.uploadId === comic.id ? cloud.uploadProgress : undefined} />)}
             </ul>
           )}
       </main>}
@@ -335,7 +348,8 @@ export function App() {
       </div>
     </nav>
 
-    {menu && !settingsPage && <ComicMenu comic={menu} onClose={deleted => {
+    {menu && !settingsPage && <ComicMenu comic={allComics?.find(comic => comic.id === menu.id) ?? menu}
+      ownerId={cloud.ownerId} onClose={deleted => {
       setMenu(undefined)
       if (deleted) addButton.current?.focus()
     }} />}
