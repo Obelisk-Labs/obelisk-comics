@@ -12,10 +12,10 @@ export function CloudSettings({ comics, ownerId, usedBytes, error }: {
   const [downloading, setDownloading] = useState<number>()
   const [processing, setProcessing] = useState(false)
   const [actionError, setActionError] = useState('')
-  const owned = comics.filter(comic => comic.ownerId === ownerId)
+  const owned = comics.filter(comic => !comic.sharedFor && comic.ownerId === ownerId)
   const queued = owned.filter(comic => comic.syncStatus === 'queued' || comic.syncStatus === 'uploading').length
   const failures = owned.filter(comic => !!comic.syncError).length
-  const canUpload = comics.some(comic => (!comic.ownerId || comic.ownerId === ownerId) &&
+  const canUpload = comics.some(comic => !comic.sharedFor && (!comic.ownerId || comic.ownerId === ownerId) &&
     comic.syncStatus === 'local' && comic.fileDownloaded)
   const canDownload = owned.some(comic => comic.cloudId && !comic.fileDownloaded && !comic.deletePending)
 

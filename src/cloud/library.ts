@@ -3,7 +3,7 @@ import type { Session } from '@supabase/supabase-js'
 import { allPages, cacheCover, cachePages, cloudFileLimit, db, deleteComic, loadCover, type Comic } from '../db'
 import { extractArchive, packArchive } from '../importComics'
 import { createCloudClient, supabase } from '../lib/supabase'
-import { cloudDatabase, type CloudComic, type CloudProgress } from './db'
+import { cloudDatabase, collectionDatabase, type CloudComic, type CloudProgress, type CollectionCatalog } from './db'
 import { cloudCapacity, cloudError, supabaseStorage } from './storage'
 
 interface CloudState {
@@ -13,6 +13,9 @@ interface CloudState {
   uploadId?: string
   uploadProgress?: number
   error?: string
+  collections?: CollectionCatalog
+  collectionError?: string
+  unavailableShared?: ReadonlyMap<string, string>
 }
 
 interface DownloadTask {
@@ -46,6 +49,8 @@ function createContext(session: Session) {
   return {
     credentials, ownerId, controller,
     remote: cloudDatabase(client, ownerId),
+    collections: collectionDatabase(client, ownerId),
+    catalogLoad: undefined as Promise<CollectionCatalog | undefined> | undefined,
     storage: supabaseStorage(client, url, token, controller.signal),
     running: false, pending: false, refresh: true, retry: true,
     progressRunning: false, progressPending: false,
@@ -63,8 +68,14 @@ function assertActive(context: Context) {
   context.controller.signal.throwIfAborted()
 }
 
+function readerId(comic: Comic) {
+  return comic.sharedFor ?? comic.ownerId
+}
+
 function account(comic: Comic) {
-  if (!active || active.ownerId !== comic.ownerId || !comic.cloudId) throw new Error('Войдите в аккаунт, которому принадлежит комикс.')
+  if (!active || active.ownerId !== readerId(comic) || !comic.cloudId) throw new Error('Войдите в аккаунт, у которого есть доступ к комиксу.')
+  const unavailable = state.unavailableShared?.get(comic.id)
+  if (unavailable) throw new Error(unavailable)
   if (!navigator.onLine) throw new Error('Нет сети. Проверьте подключение.')
   return active
 }
@@ -80,13 +91,17 @@ export function useCloudLibrary() {
       active?.controller.abort()
       window.clearTimeout(active?.timer)
       active = session ? createContext(session) : undefined
-      setState({ ready: true, ownerId: active?.ownerId, usedBytes: undefined, uploadId: undefined, uploadProgress: undefined, error: undefined })
+      setState({ ready: true, ownerId: active?.ownerId, usedBytes: undefined, uploadId: undefined, uploadProgress: undefined,
+        error: undefined, collections: undefined, collectionError: active && !navigator.onLine ? 'Нет сети. Проверьте подключение.' : undefined,
+        unavailableShared: undefined })
       if (active) queueMicrotask(wakeCloud)
     })
     window.addEventListener('online', retryCloud)
+    document.addEventListener('visibilitychange', refreshOnReturn)
     return () => {
       data.subscription.unsubscribe()
       window.removeEventListener('online', retryCloud)
+      document.removeEventListener('visibilitychange', refreshOnReturn)
       active?.controller.abort()
       window.clearTimeout(active?.timer)
       active = undefined
@@ -94,6 +109,87 @@ export function useCloudLibrary() {
   }, [])
 
   return useSyncExternalStore(subscribe, () => state)
+}
+
+function refreshOnReturn() {
+  if (document.visibilityState === 'visible' && navigator.onLine) refreshCollectionAccess()
+}
+
+export function refreshCollectionAccess() {
+  if (!active) return
+  if (!navigator.onLine) {
+    setState({ collectionError: 'Нет сети. Проверьте подключение.' })
+    return
+  }
+  active.refresh = true
+  void refreshCollections(active)
+  wakeCloud()
+}
+
+function refreshCollections(context: Context) {
+  context.catalogLoad ??= (async () => {
+    try {
+      const catalog = await context.collections.load()
+      assertActive(context)
+      const approved = new Set(catalog.foreign.filter(item => item.access?.status === 'approved').map(item => item.collection.id))
+      setState({ collections: catalog, collectionError: undefined })
+      await db.transaction('rw', db.comics, db.pages, db.sources, async () => {
+        assertActive(context)
+        const withdrawn = await db.comics.where('sharedFor').equals(context.ownerId)
+          .and(comic => !comic.collectionId || !approved.has(comic.collectionId)).primaryKeys()
+        assertActive(context)
+        markSharedUnavailable(withdrawn, 'Доступ к коллекции отозван.')
+        for (const id of withdrawn) await deleteComic(id)
+      })
+      return catalog
+    } catch (error) {
+      if (active === context) setState({ collectionError: cloudError(error, 'коллекции') })
+    }
+  })().finally(() => { context.catalogLoad = undefined })
+  return context.catalogLoad
+}
+
+async function changeCollection(write: (context: Context) => Promise<void>) {
+  const context = active
+  if (!context) throw new Error('Войдите в аккаунт, чтобы управлять доступом.')
+  if (!navigator.onLine) throw new Error('Нет сети. Проверьте подключение.')
+  await write(context)
+  await context.catalogLoad
+  assertActive(context)
+  const refreshed = await refreshCollections(context)
+  assertActive(context)
+  if (!refreshed) throw new Error(state.collectionError ?? 'Не удалось обновить коллекции.')
+}
+
+function markSharedUnavailable(ids: string[], message: string) {
+  if (!ids.length) return
+  const unavailableShared = new Map(state.unavailableShared)
+  for (const id of ids) unavailableShared.set(id, message)
+  setState({ unavailableShared })
+}
+
+export function saveCollection(title: string, description: string) {
+  return changeCollection(context => context.collections.save(title, description || null))
+}
+
+export function requestCollection(id: string) {
+  return changeCollection(context => {
+    const email = context.credentials.session.user.email
+    if (!email) throw new Error('Укажите email в аккаунте, чтобы отправить запрос.')
+    return context.collections.request(id, email)
+  })
+}
+
+export function cancelCollectionRequest(id: string) {
+  return changeCollection(context => context.collections.remove(id))
+}
+
+export function decideCollectionRequest(collectionId: string, friendId: string, decision: 'approved' | 'declined' | 'revoke') {
+  return changeCollection(context => {
+    if (state.collections?.mine?.id !== collectionId) throw new Error('Только владелец может управлять доступом.')
+    return decision === 'revoke' ? context.collections.remove(collectionId, friendId) :
+      context.collections.decide(collectionId, friendId, decision)
+  })
 }
 
 const invalidPaths = 'Пути файлов облачного комикса не совпадают с его владельцем и идентификатором.'
@@ -121,7 +217,7 @@ async function linkComic(context: Context, id: string, cloud: CloudComic) {
   await db.transaction('rw', db.comics, db.sources, async () => {
     assertActive(context)
     const comic = await db.comics.get(id)
-    if (!comic || comic.ownerId !== context.ownerId || comic.deletePending) return
+    if (!comic || comic.sharedFor || comic.ownerId !== context.ownerId || comic.deletePending) return
     await db.comics.update(id, comicLink(cloud))
     await db.sources.delete(id)
   })
@@ -137,18 +233,39 @@ async function cacheRemoteCover(context: Context, id: string, path: string) {
 }
 
 async function refreshLibrary(context: Context) {
-  const rows = await context.remote.list()
+  const [ownRows, catalog] = await Promise.all([context.remote.list(), refreshCollections(context)])
   assertActive(context)
-  context.bytes = rows.reduce((total, row) => total + Number(row.size_bytes), 0)
+  context.bytes = ownRows.reduce((total, row) => total + Number(row.size_bytes), 0)
   setState({ usedBytes: context.bytes })
+  const approved = catalog?.foreign.filter(item => item.access?.status === 'approved').map(item => item.collection) ?? []
+  const libraries = [
+    { ownerId: context.ownerId, collection: undefined, rows: ownRows },
+    ...await Promise.all(approved.map(async collection => ({
+      ownerId: collection.owner_id, collection, rows: await context.remote.list(collection.owner_id),
+    }))),
+  ]
   const covers: { id: string; path: string }[] = []
-  const remoteIds = new Set(rows.map(row => row.id))
+  const available = new Map(libraries.map(({ ownerId, rows }) =>
+    [ownerId, new Set(rows.filter(row => row.user_id === ownerId).map(row => row.id))]))
+  const restoredIds: string[] = []
   let invalidRow = false
-  await db.transaction('rw', db.comics, db.sources, async () => {
+  await db.transaction('rw', db.comics, db.pages, db.sources, async () => {
     assertActive(context)
     const local = await db.comics.toArray()
-    for (const comic of local) {
-      if (comic.ownerId !== context.ownerId || !comic.cloudId || comic.deletePending || remoteIds.has(comic.cloudId)) continue
+    assertActive(context)
+    const stillApproved = new Set(state.collections?.foreign
+      .filter(item => item.access?.status === 'approved').map(item => item.collection.id))
+    const missing = local.filter(comic => {
+      if (readerId(comic) !== context.ownerId || !comic.cloudId || !comic.ownerId || comic.deletePending) return false
+      const ids = available.get(comic.ownerId)
+      return ids && !ids.has(comic.cloudId)
+    })
+    markSharedUnavailable(missing.filter(comic => comic.sharedFor).map(comic => comic.id), 'Комикс из коллекции больше недоступен.')
+    for (const comic of missing) {
+      if (comic.sharedFor) {
+        await deleteComic(comic.id)
+        continue
+      }
       // An absent row must not erase a downloaded book, even if a policy temporarily hides it.
       if (comic.fileDownloaded) {
         await db.comics.update(comic.id, { cloudId: undefined, filePath: undefined, coverPath: undefined, syncStatus: 'local' })
@@ -156,20 +273,26 @@ async function refreshLibrary(context: Context) {
         await db.comics.delete(comic.id)
       }
     }
-    for (const row of rows) {
-      if (row.user_id !== context.ownerId || !pathsMatch(row.user_id, row.id, row.file_path, row.cover_path)) {
+    const rows = libraries.flatMap(({ ownerId, collection, rows }) => rows.map(row => ({ ownerId, collection, row })))
+    for (const { ownerId, row, collection } of rows) {
+      if (row.user_id !== ownerId || !pathsMatch(ownerId, row.id, row.file_path, row.cover_path)) {
         invalidRow = true
         continue
       }
-      const linked = local.filter(comic => comic.ownerId === context.ownerId && comic.cloudId === row.id)
+      if (collection && !stillApproved.has(collection.id)) continue
+      const shared = collection && { sharedFor: context.ownerId, collectionId: collection.id, collectionTitle: collection.title }
+      const linked = local.filter(comic => readerId(comic) === context.ownerId && comic.cloudId === row.id)
       if (linked.length) {
         for (const comic of linked) {
+          if (shared && (comic.collectionId !== shared.collectionId || comic.collectionTitle !== shared.collectionTitle)) {
+            await db.comics.update(comic.id, shared)
+          }
           if (!comic.coverReady && !comic.coverBlob && !comic.deletePending && row.cover_path) covers.push({ id: comic.id, path: row.cover_path })
         }
         continue
       }
       // A completed upload may have reached Supabase before the previous app session recorded its result.
-      const uploading = local.find(comic => comic.id === row.id && comic.ownerId === context.ownerId)
+      const uploading = shared ? undefined : local.find(comic => comic.id === row.id && comic.ownerId === context.ownerId && !comic.sharedFor)
       if (uploading?.deletePending) continue
       if (uploading) {
         await db.comics.update(uploading.id, comicLink(row))
@@ -180,21 +303,29 @@ async function refreshLibrary(context: Context) {
       const format = row.format?.toUpperCase()
       await db.comics.add({
         ...comicLink(row),
+        ...shared,
         id, title: row.title, format: format === 'IMG' || format === 'ZIP' ? format : 'CBZ',
         pageCount: row.page_count, addedAt: Date.parse(row.created_at), lastReadAt: null, currentPage: 0,
         fileDownloaded: false, coverReady: false, syncStatus: 'synced',
       })
+      if (shared && state.unavailableShared?.has(id)) restoredIds.push(id)
       if (row.cover_path) covers.push({ id, path: row.cover_path })
     }
   })
   assertActive(context)
+  if (restoredIds.length) {
+    const unavailableShared = new Map(state.unavailableShared)
+    for (const id of restoredIds) unavailableShared.delete(id)
+    setState({ unavailableShared })
+  }
   if (invalidRow) setState({ error: invalidPaths })
   for (const { id, path } of covers) {
+    if (state.unavailableShared?.has(id)) continue
     try {
       await cacheRemoteCover(context, id, path)
     } catch (error) {
       assertActive(context)
-      setState({ error: cloudError(error) })
+      if (!state.unavailableShared?.has(id)) setState({ error: cloudError(error) })
     }
   }
 }
@@ -270,7 +401,7 @@ async function applyProgress(context: Context, id: string, remote: CloudProgress
   await db.transaction('rw', db.comics, async () => {
     assertActive(context)
     const comic = await db.comics.get(id)
-    if (!comic || comic.ownerId !== context.ownerId || !Number.isFinite(time)) return
+    if (!comic || readerId(comic) !== context.ownerId || !Number.isFinite(time)) return
     if (time > (comic.lastReadAt ?? 0)) {
       await db.comics.update(id, {
         currentPage: Math.max(0, Math.min(remote.current_page, comic.pageCount - 1)),
@@ -296,7 +427,7 @@ export function flushCloudProgress(id: string) {
   const context = active
   if (!context) return
   void db.comics.get(id).then(comic => {
-    if (context !== active || !comic?.cloudId || comic.ownerId !== context.ownerId) return
+    if (context !== active || !comic?.cloudId || readerId(comic) !== context.ownerId) return
     context.flushIds.add(id)
     wakeCloud()
   }).catch(() => {})
@@ -307,10 +438,11 @@ async function drainProgress(context: Context) {
   try {
     while (context.progressPending && active === context && navigator.onLine) {
       context.progressPending = false
-      const owned = await db.comics.where('ownerId').equals(context.ownerId).toArray()
+      const readable = await db.comics.where('ownerId').equals(context.ownerId).or('sharedFor').equals(context.ownerId)
+        .and(comic => readerId(comic) === context.ownerId).toArray()
       assertActive(context)
       let nextProgress = Infinity
-      for (const comic of owned) {
+      for (const comic of readable) {
         const flush = context.flushIds.delete(comic.id)
         if (comic.deletePending || !comic.cloudId || !comic.progressDirty || comic.lastReadAt === null) continue
         if (!flush && context.failedProgress.get(comic.id) === comic.lastReadAt) continue
@@ -343,17 +475,22 @@ async function drain(context: Context) {
     while (context.pending && active === context && navigator.onLine) {
       context.pending = false
       if (context.refresh) {
-        await refreshLibrary(context)
         context.refresh = false
+        try {
+          await refreshLibrary(context)
+        } catch (error) {
+          context.refresh = true
+          throw error
+        }
       }
       if (context.retry) {
         context.retry = false
-        await db.comics.filter(comic => comic.ownerId === context.ownerId && comic.syncStatus === 'error')
+        await db.comics.filter(comic => !comic.sharedFor && comic.ownerId === context.ownerId && comic.syncStatus === 'error')
           .modify({ syncStatus: 'queued', syncError: undefined })
-        await db.comics.filter(comic => comic.ownerId === context.ownerId && !!comic.deletePending && !!comic.syncError)
+        await db.comics.filter(comic => !comic.sharedFor && comic.ownerId === context.ownerId && !!comic.deletePending && !!comic.syncError)
           .modify({ syncError: undefined })
       }
-      const owned = await db.comics.where('ownerId').equals(context.ownerId).toArray()
+      const owned = await db.comics.where('ownerId').equals(context.ownerId).and(comic => !comic.sharedFor).toArray()
       assertActive(context)
       const next = owned.find(comic => comic.deletePending && !comic.syncError)
         ?? owned.find(comic => comic.fileDownloaded && !comic.deletePending && (comic.syncStatus === 'queued' || comic.syncStatus === 'uploading'))
@@ -402,6 +539,7 @@ export function retryCloud() {
     active.retry = true
     active.failedProgress.clear()
     setState({ error: navigator.onLine ? undefined : 'Нет сети. Очередь продолжится после подключения.' })
+    if (navigator.onLine) void refreshCollections(active)
     wakeCloud()
   }
 }
@@ -409,7 +547,7 @@ export function retryCloud() {
 export async function uploadLocalLibrary() {
   const ownerId = active?.ownerId
   if (!ownerId) return
-  await db.comics.filter(comic => comic.fileDownloaded && !comic.cloudId && !comic.deletePending &&
+  await db.comics.filter(comic => !comic.sharedFor && comic.fileDownloaded && !comic.cloudId && !comic.deletePending &&
     (!comic.ownerId || comic.ownerId === ownerId) && comic.syncStatus === 'local')
     .modify({ ownerId, syncStatus: 'queued' })
   wakeCloud()
@@ -420,7 +558,7 @@ export async function downloadComic(comic: Comic, onProgress: (progress: number)
   if (!fresh || fresh.deletePending) throw new Error('Комикс был удалён.')
   if (fresh.fileDownloaded) return
   const context = account(fresh)
-  if (!fresh.cloudId || !fresh.filePath || !pathsMatch(context.ownerId, fresh.cloudId, fresh.filePath, fresh.coverPath)) {
+  if (!fresh.ownerId || !fresh.cloudId || !fresh.filePath || !pathsMatch(fresh.ownerId, fresh.cloudId, fresh.filePath, fresh.coverPath)) {
     throw new Error(invalidPaths)
   }
   let task = context.downloads.get(fresh.id)
@@ -453,7 +591,7 @@ export async function downloadComic(comic: Comic, onProgress: (progress: number)
 
 export async function prepareCloudReading(comic: Comic, onProgress: (progress: number) => void) {
   if (!comic.fileDownloaded) await downloadComic(comic, onProgress)
-  if (!comic.cloudId || active?.ownerId !== comic.ownerId || !active || !navigator.onLine) return
+  if (!comic.cloudId || active?.ownerId !== readerId(comic) || !active || !navigator.onLine) return
   const context = active
   let timer = 0
   try {
@@ -470,27 +608,27 @@ export async function prepareCloudReading(comic: Comic, onProgress: (progress: n
 }
 
 export async function queueCloudDeletion(comic: Comic) {
-  if (active?.ownerId !== comic.ownerId || !active || !comic.cloudId) throw new Error('Нет доступа к удалению из облака.')
+  if (comic.sharedFor || active?.ownerId !== comic.ownerId || !active || !comic.cloudId) throw new Error('Нет доступа к удалению из облака.')
   await db.comics.update(comic.id, { deletePending: true, syncError: undefined })
   wakeCloud()
 }
 
 async function removeCloudComic(context: Context, comic: Comic) {
   if (!comic.cloudId) return
-  if (comic.ownerId !== context.ownerId) throw new Error('Нет доступа к удалению из облака.')
+  if (comic.sharedFor || comic.ownerId !== context.ownerId) throw new Error('Нет доступа к удалению из облака.')
   if (!pathsMatch(context.ownerId, comic.cloudId, comic.filePath, comic.coverPath)) throw new Error(invalidPaths)
   const paths = objectPaths(context.ownerId, comic.cloudId)
   await context.storage.deleteFile(comic.coverPath ? [paths.file, paths.cover] : [paths.file])
   await context.remote.remove(comic.cloudId)
   assertActive(context)
-  const linked = await db.comics.filter(item => item.ownerId === context.ownerId && item.cloudId === comic.cloudId).primaryKeys()
+  const linked = await db.comics.filter(item => !item.sharedFor && item.ownerId === context.ownerId && item.cloudId === comic.cloudId).primaryKeys()
   for (const id of linked) await deleteComic(id)
   context.bytes = Math.max(0, context.bytes - (comic.sizeBytes ?? 0))
   setState({ usedBytes: context.bytes })
 }
 
 export async function downloadLibrary(comics: Comic[], onProgress: (progress: number) => void) {
-  const tasks = comics.filter(comic => comic.ownerId === active?.ownerId && !!comic.cloudId && !comic.fileDownloaded && !comic.deletePending)
+  const tasks = comics.filter(comic => !comic.sharedFor && comic.ownerId === active?.ownerId && !!comic.cloudId && !comic.fileDownloaded && !comic.deletePending)
   for (const [index, comic] of tasks.entries()) {
     await downloadComic(comic, fraction => onProgress((index + fraction) / tasks.length))
     onProgress((index + 1) / tasks.length)

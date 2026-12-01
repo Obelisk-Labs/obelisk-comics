@@ -20,12 +20,12 @@ const bucketName = 'comics'
 const archiveMime = 'application/zip'
 const signedSeconds = 600
 
-export function cloudError(error: unknown) {
+export function cloudError(error: unknown, subject = 'облачному комиксу') {
   const problem = error as { status?: number | string; statusCode?: number | string; code?: string; message?: string } | null
   const status = Number(problem?.statusCode ?? problem?.status)
   if ([401, 403, 404].includes(status) || problem?.code === '42501' ||
     /row.level security|permission denied|unauthorized|access denied/i.test(problem?.message ?? '')) {
-    return 'Нет доступа к облачному комиксу.'
+    return 'Нет доступа к ' + subject + '.'
   }
   if (status === 413) return 'Файл слишком большой для облака.'
   if (status === 507 || /quota|storage limit/i.test(problem?.message ?? '')) return 'Превышен лимит облачного хранилища.'

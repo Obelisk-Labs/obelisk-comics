@@ -102,6 +102,7 @@ export function ComicTile({ comic, onOpen, onMenu, uploadProgress }: TileProps &
         <span className="comic-cover">
           <Cover comic={comic} lazy />
           <span className="format-badge">{comic.format}</span>
+          {comic.sharedFor && <span className="collection-badge">Из коллекции</span>}
           <SyncBadge comic={comic} progress={uploadProgress} />
           <ComicProgress comic={comic} />
         </span>

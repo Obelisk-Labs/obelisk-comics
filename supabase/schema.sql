@@ -23,6 +23,8 @@ create table if not exists public.reading_progress (
 );
 
 -- ===== Коллекции и доступ =====
+-- Одна коллекция на владельца. Одобрение открывает чтение его облачной библиотеки
+-- и файлов в папке владельца. Прогресс хранится по (user_id, comic_id) читателя.
 create table if not exists public.collections (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null unique default auth.uid() references auth.users on delete cascade,
@@ -81,6 +83,7 @@ create policy "collections own write" on public.collections for all
   using ((select auth.uid()) = owner_id) with check ((select auth.uid()) = owner_id);
 
 -- ===== Правила: запросы доступа =====
+-- Запрос создаёт читатель со своим email из JWT, решение принимает владелец.
 drop policy if exists "access request" on public.collection_access;
 drop policy if exists "access read" on public.collection_access;
 drop policy if exists "access decide" on public.collection_access;

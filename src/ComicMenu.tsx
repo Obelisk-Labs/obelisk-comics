@@ -18,7 +18,8 @@ export function ComicMenu({ comic, ownerId, onClose }: {
   const [error, setError] = useState('')
   const [progress, setProgress] = useState<number>()
   const cloud = !!comic.cloudId
-  const owns = cloud && !!ownerId && ownerId === comic.ownerId
+  const owns = cloud && !comic.sharedFor && !!ownerId && ownerId === comic.ownerId
+  const canDownload = owns || (!!comic.sharedFor && comic.sharedFor === ownerId)
 
   useEffect(() => {
     dialog.current?.showModal()
@@ -75,9 +76,9 @@ export function ComicMenu({ comic, ownerId, onClose }: {
     <div className="menu-actions">
       <button ref={cancel} className="pill" type="button" disabled={busy} onClick={() => dialog.current?.close()}>Отмена</button>
       {confirm ? <button className="pill delete-confirm" type="button" disabled={busy} onClick={remove}>
-        {busy ? 'Удаляем…' : 'Удалить всё'}
+        {busy ? 'Удаляем…' : confirm === 'device' ? 'Удалить с устройства' : 'Удалить всё'}
       </button> : cloud ? <>
-        {owns && !comic.fileDownloaded && !comic.deletePending && <button className="pill" type="button" disabled={busy} onClick={download}>Скачать для офлайна</button>}
+        {canDownload && !comic.fileDownloaded && !comic.deletePending && <button className="pill" type="button" disabled={busy} onClick={download}>Скачать для офлайна</button>}
         {comic.fileDownloaded && <button className="pill" type="button" disabled={busy} onClick={() => setConfirm('device')}>Удалить с устройства</button>}
         {owns && <button className="pill delete-action" type="button" disabled={busy} onClick={() => setConfirm('everywhere')}>Удалить везде</button>}
       </> : <button className="pill delete-action" type="button" disabled={busy} onClick={() => setConfirm('local')}>Удалить</button>}

@@ -16,6 +16,9 @@ export interface Comic {
   readingSettings?: ComicReadingSettings
   cloudId?: string
   ownerId?: string
+  sharedFor?: string
+  collectionId?: string
+  collectionTitle?: string
   syncStatus: SyncStatus
   fileDownloaded: boolean
   sha256?: string
@@ -84,6 +87,7 @@ db.version(3).stores({ comics: 'id, addedAt, ownerId', sources: 'comicId' }).upg
     comic.syncStatus = 'local'
   }),
 )
+db.version(4).stores({ comics: 'id, addedAt, ownerId, sharedFor' })
 
 async function encodeImage(blob: Blob): Promise<ImageBytes> {
   return { buffer: await blob.arrayBuffer(), mimeType: blob.type }

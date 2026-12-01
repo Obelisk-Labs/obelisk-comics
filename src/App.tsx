@@ -5,6 +5,8 @@ import { UpdateNotice, useAppUpdate } from './AppUpdate'
 import { ComicMenu } from './ComicMenu'
 import { ComicButton, ComicProgress, ComicTile, Cover, SyncBadge } from './ComicTile'
 import { CloudSettings } from './cloud/CloudSettings'
+import { CollectionInvite } from './cloud/CollectionInvite'
+import { CollectionSettings } from './cloud/CollectionSettings'
 import { OpenComic } from './cloud/OpenComic'
 import { retryCloud, useCloudLibrary, wakeCloud } from './cloud/library'
 import { clearLibrary, listComics, type Comic } from './db'
@@ -75,10 +77,11 @@ export function App() {
   const visit = useRef<{ triggerId: string; scrollTop: number } | null>(null)
   const [allComics, setComics] = useState<Comic[]>()
   const cloud = useCloudLibrary()
-  const comics = allComics?.filter(comic => !comic.deletePending &&
-    (comic.fileDownloaded !== false || comic.ownerId === cloud.ownerId))
+  const comics = allComics?.filter(comic => !comic.deletePending && !cloud.unavailableShared?.has(comic.id) &&
+    (comic.sharedFor ? comic.sharedFor === cloud.ownerId : comic.fileDownloaded !== false || comic.ownerId === cloud.ownerId))
   const [databaseError, setDatabaseError] = useState(false)
   const [filter, setFilter] = useState<(typeof filters)[number]['id']>('all')
+  const [collectionFilter, setCollectionFilter] = useState<string>()
   const [progress, setProgress] = useState<{ done: number; total: number }>()
   const [report, setReport] = useState<Awaited<ReturnType<typeof importComics>>>()
   const hash = useSyncExternalStore(subscribeToRoute, () => window.location.hash)
@@ -107,6 +110,12 @@ export function App() {
     })
     return () => subscription.unsubscribe()
   }, [])
+
+  useEffect(() => {
+    if (menu?.sharedFor && (menu.sharedFor !== cloud.ownerId || cloud.unavailableShared?.has(menu.id))) {
+      setMenu(undefined)
+    }
+  }, [menu, cloud.ownerId, cloud.unavailableShared])
 
   useEffect(() => {
     if (libraryReady) document.getElementById('startup-splash')?.dispatchEvent(new window.Event('app-ready'))
@@ -157,6 +166,7 @@ export function App() {
       clearSearch()
       setSearchOpen(false)
       setFilter('all')
+      setCollectionFilter(undefined)
       setReport(undefined)
       retryCloud()
     } finally {
@@ -199,10 +209,11 @@ export function App() {
     if (comic) return <OpenComic key={comic.id} comic={comic} ownerId={cloud.ownerId} ready={cloud.ready}
       onBack={backToLibrary} update={update} updatesBlocked={updatesBlocked} />
 
-    const error = databaseError || !!comics
+    const unavailable = cloud.unavailableShared?.get(readingId)
+    const error = databaseError || (!unavailable && !!comics && cloud.ready)
     return <main className="reader reader-route-message">
       <p role={error ? 'alert' : 'status'}>{databaseError ? 'Не удалось открыть библиотеку.' :
-        comics ? 'Комикс не найден.' : 'Открываем комикс…'}</p>
+        unavailable ?? (error ? 'Комикс не найден.' : 'Открываем комикс…')}</p>
       <button className="pill" type="button" onClick={backToLibrary}>В библиотеку</button>
     </main>
   }
@@ -210,10 +221,23 @@ export function App() {
   if (accountPage && supabase) return <AccountPage auth={supabase.auth} />
 
   const normalizedQuery = normalizeTitle(query)
-  const visibleComics = comics?.filter(comic => (
+  const collectionFilters = new Map<string, string>()
+  if (cloud.collections) {
+    for (const { collection, access } of cloud.collections.foreign) {
+      if (access?.status === 'approved') collectionFilters.set(collection.id, collection.title)
+    }
+  } else {
+    for (const comic of comics ?? []) {
+      if (comic.collectionId && comic.collectionTitle) collectionFilters.set(comic.collectionId, comic.collectionTitle)
+    }
+  }
+  const selectedCollection = collectionFilter && collectionFilters.has(collectionFilter) ? collectionFilter : undefined
+  const scopedComics = selectedCollection ? comics?.filter(comic => comic.collectionId === selectedCollection) : comics
+  const pendingRequests = cloud.collections?.incoming.filter(request => request.status === 'pending').length ?? 0
+  const visibleComics = scopedComics?.filter(comic => (
     (filter === 'all' || comicStatus(comic) === filter) && (!normalizedQuery || normalizeTitle(comic.title).includes(normalizedQuery))
   ))
-  const latest = comics?.reduce<Comic | undefined>((last, comic) => (
+  const latest = scopedComics?.reduce<Comic | undefined>((last, comic) => (
     comic.lastReadAt !== null && comic.lastReadAt > (last?.lastReadAt ?? -1) ? comic : last
   ), undefined)
   const importDisabled = !!progress || clearing || databaseError || update.restarting
@@ -250,10 +274,15 @@ export function App() {
       </header>
 
       {settingsPage ? <Settings notices={notices} comicCount={comics?.length} importing={!!progress || !!cloud.uploadId}
-        cloudPanel={cloud.ownerId && <CloudSettings key={cloud.ownerId} comics={allComics ?? []}
-          ownerId={cloud.ownerId} usedBytes={cloud.usedBytes} error={cloud.error} />}
+        cloudPanel={cloud.ownerId && <>
+          <CollectionSettings key={cloud.ownerId} catalog={cloud.collections} error={cloud.collectionError} />
+          <CloudSettings key={'cloud-' + cloud.ownerId} comics={allComics ?? []} ownerId={cloud.ownerId}
+            usedBytes={cloud.usedBytes} error={cloud.error} />
+        </>}
         clearing={clearing} restarting={update.restarting} onClear={eraseLibrary} /> : <main className="library" aria-labelledby="library-title">
         {notices}
+        {cloud.ownerId && cloud.collections && <CollectionInvite key={cloud.ownerId} ownerId={cloud.ownerId}
+          catalog={cloud.collections} onDismiss={() => heading.current?.focus()} />}
         <div className="library-search" id="library-search" role="search" hidden={!searchOpen}>
           <input ref={searchInput} type="search" aria-label="Поиск по названию" placeholder="Название комикса"
             value={searchText} onCompositionStart={() => { composing.current = true }} onCompositionEnd={event => {
@@ -279,10 +308,17 @@ export function App() {
           visibleComics?.length ? `Найдено комиксов — ${visibleComics.length}.` : 'По этому запросу ничего не найдено.' : ''}</p>
         <div className="filters" role="group" aria-label="Фильтр библиотеки">
           {filters.map(({ id, label }) => (
-            <button key={id} type="button" className="pill" aria-pressed={filter === id} onClick={() => setFilter(id)}>
+            <button key={id} type="button" className="pill" aria-pressed={!selectedCollection && filter === id} onClick={() => {
+              setCollectionFilter(undefined)
+              setFilter(id)
+            }}>
               {label}
             </button>
           ))}
+          {Array.from(collectionFilters, ([id, title]) =>
+            <button key={id} type="button" className="pill collection-filter" aria-pressed={selectedCollection === id}
+              onClick={() => { setCollectionFilter(id); setFilter('all') }}>{title}</button>
+          )}
         </div>
 
         <div className="import-status" aria-live="polite">
@@ -311,6 +347,7 @@ export function App() {
               <span className="continue-details">
                 <span className="comic-title">{latest.title}</span>
                 <span className="comic-meta">Стр. {latest.currentPage + 1} из {latest.pageCount}</span>
+                {latest.sharedFor && <span className="comic-meta">Из коллекции</span>}
                 <ComicProgress comic={latest} />
               </span>
               <Icon name="next" />
@@ -344,11 +381,16 @@ export function App() {
         <a className="tab" href="#/settings" aria-current={settingsPage ? 'page' : undefined}>
           <Icon name="settings" />
           Настройки
+          {pendingRequests > 0 && <>
+            <span className="settings-request-count" aria-hidden="true">{pendingRequests}</span>
+            <span className="visually-hidden">Новых запросов на доступ: {pendingRequests}</span>
+          </>}
         </a>
       </div>
     </nav>
 
-    {menu && !settingsPage && <ComicMenu comic={allComics?.find(comic => comic.id === menu.id) ?? menu}
+    {menu && !settingsPage && (!menu.sharedFor || comics?.some(comic => comic.id === menu.id)) &&
+      <ComicMenu comic={allComics?.find(comic => comic.id === menu.id) ?? menu}
       ownerId={cloud.ownerId} onClose={deleted => {
       setMenu(undefined)
       if (deleted) addButton.current?.focus()
