@@ -643,6 +643,7 @@ progress::-moz-progress-bar { background: var(--accent); }
 
 .comic-menu::backdrop { background: rgb(0 0 0 / 60%); }
 .comic-menu p { margin: 10px 0 0; color: var(--muted); overflow-wrap: anywhere; }
+.comic-rename { margin-top: 12px; }
 .menu-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .delete-action { color: var(--accent); }
 .delete-confirm { background: var(--accent); color: var(--background); }

@@ -222,7 +222,25 @@ function comicLink(row: CloudComic): Partial<Comic> {
     cloudId: row.id, ownerId: row.user_id, sha256: row.sha256, sizeBytes: Number(row.size_bytes),
     filePath: row.file_path, coverPath: row.cover_path, syncStatus: 'synced', uploadUrl: undefined, syncError: undefined,
     inCollection: row.in_collection === true,
+    cloudTitle: row.title,
   }
+}
+
+export function canRenameComic(comic: Comic, ownerId?: string) {
+  return !comic.sharedFor && !comic.deletePending && (!comic.cloudId || (!!ownerId && comic.ownerId === ownerId))
+}
+
+export async function renameComic(id: string, name: string) {
+  const title = name.trim()
+  if (!title) throw new Error('Введите название комикса.')
+  await db.transaction('rw', db.comics, async () => {
+    const comic = await db.comics.get(id)
+    if (!comic || !canRenameComic(comic, active?.ownerId)) throw new Error('Комикс недоступен для переименования.')
+    if (comic.syncStatus === 'uploading') throw new Error('Дождитесь окончания загрузки в облако.')
+    if (comic.cloudId) await db.comics.update(id, { title, titleDirty: true, syncError: undefined })
+    else await db.comics.update(id, { title })
+  })
+  wakeCloud()
 }
 
 export function canSelectForCollection(comic: Comic, ownerId?: string) {
@@ -321,7 +339,8 @@ async function refreshLibrary(context: Context) {
       }
       // An absent row must not erase a downloaded book, even if a policy temporarily hides it.
       if (comic.fileDownloaded) {
-        await db.comics.update(comic.id, { cloudId: undefined, filePath: undefined, coverPath: undefined, syncStatus: 'local', inCollection: false })
+        await db.comics.update(comic.id, { cloudId: undefined, cloudTitle: undefined, titleDirty: undefined,
+          filePath: undefined, coverPath: undefined, syncStatus: 'local', inCollection: false, syncError: undefined })
       } else if (!comic.progressDirty) {
         await db.comics.delete(comic.id)
       }
@@ -344,6 +363,13 @@ async function refreshLibrary(context: Context) {
           }
           if (comic.inCollection !== inCollection && (shared || context.collectionRevision === collectionRevision)) {
             changes.inCollection = inCollection
+          }
+          if (!comic.titleDirty && comic.cloudTitle !== row.title) {
+            changes.cloudTitle = row.title
+            // Copies linked by hash may have a different name from the cloud entry.
+            if (shared || comic.title === comic.cloudTitle || (!comic.cloudTitle && comic.id === row.id)) {
+              changes.title = row.title
+            }
           }
           if (Object.keys(changes).length) await db.comics.update(comic.id, changes)
           if (!comic.coverReady && !comic.coverBlob && !comic.deletePending && row.cover_path) {
@@ -421,7 +447,7 @@ async function upload(context: Context, comic: Comic) {
     const file = new Blob([buffer], { type: 'application/zip' })
     const paths = objectPaths(context.ownerId, comic.id)
     const row: CloudComic = {
-      id: comic.id, user_id: context.ownerId, title: comic.title, format: comic.format,
+      id: comic.id, user_id: context.ownerId, title: (await db.comics.get(comic.id))?.title ?? comic.title, format: comic.format,
       page_count: comic.pageCount, size_bytes: buffer.byteLength, sha256,
       file_path: paths.file, cover_path: paths.cover,
       created_at: new Date(comic.addedAt).toISOString(),
@@ -456,6 +482,25 @@ async function upload(context: Context, comic: Comic) {
   } finally {
     if (active === context) setState({ uploadId: undefined, uploadProgress: undefined })
   }
+}
+
+async function syncTitle(context: Context, comic: Comic) {
+  const { cloudId } = comic
+  if (!cloudId) return
+  await context.remote.rename(cloudId, comic.title)
+  assertActive(context)
+  await db.comics.where('ownerId').equals(context.ownerId)
+    .and(item => !item.sharedFor && item.cloudId === cloudId)
+    .modify(item => {
+      if (!item.titleDirty && (item.title === item.cloudTitle || (!item.cloudTitle && item.id === cloudId))) {
+        item.title = comic.title
+      }
+      item.cloudTitle = comic.title
+      if (item.id === comic.id && item.title === comic.title) {
+        item.titleDirty = undefined
+        item.syncError = undefined
+      }
+    })
 }
 
 async function applyProgress(context: Context, id: string, remote: CloudProgress, sentAt?: number) {
@@ -549,21 +594,26 @@ async function drain(context: Context) {
         context.retry = false
         await db.comics.filter(comic => !comic.sharedFor && comic.ownerId === context.ownerId && comic.syncStatus === 'error')
           .modify({ syncStatus: 'queued', syncError: undefined })
-        await db.comics.filter(comic => !comic.sharedFor && comic.ownerId === context.ownerId && !!comic.deletePending && !!comic.syncError)
+        await db.comics.filter(comic => !comic.sharedFor && comic.ownerId === context.ownerId &&
+          !!(comic.deletePending || comic.titleDirty) && !!comic.syncError)
           .modify({ syncError: undefined })
       }
       const owned = await db.comics.where('ownerId').equals(context.ownerId).and(comic => !comic.sharedFor).toArray()
       assertActive(context)
       const next = owned.find(comic => comic.deletePending && !comic.syncError)
+        ?? owned.find(comic => !comic.deletePending && comic.cloudId && comic.titleDirty && !comic.syncError)
         ?? owned.find(comic => comic.fileDownloaded && !comic.deletePending && (comic.syncStatus === 'queued' || comic.syncStatus === 'uploading'))
       if (!next) continue
-      if (next.deletePending) {
+      if (next.deletePending || (next.titleDirty && next.cloudId)) {
         try {
-          await removeCloudComic(context, next)
+          if (next.deletePending) await removeCloudComic(context, next)
+          else await syncTitle(context, next)
         } catch (error) {
           assertActive(context)
           const message = cloudError(error)
-          await db.comics.update(next.id, { syncError: message })
+          await db.comics.where('id').equals(next.id).and(comic =>
+            next.deletePending ? !!comic.deletePending : !comic.deletePending && comic.titleDirty === true && comic.title === next.title)
+            .modify({ syncError: message })
           setState({ error: message })
         }
       } else {

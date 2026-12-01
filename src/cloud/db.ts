@@ -124,6 +124,12 @@ export function cloudDatabase(client: SupabaseClient, userId: string) {
       const { error } = await comics().insert({ ...comic, user_id: userId })
       if (error) throw error
     },
+    async rename(id: string, title: string) {
+      const { data, error } = await comics().update({ title }).eq('user_id', userId).eq('id', id)
+        .select('id').maybeSingle()
+      if (error) throw error
+      if (!data) throw new Error('Облачный комикс больше недоступен.')
+    },
     async setInCollection(ids: string[], inCollection: boolean) {
       const { data, error } = await comics().update({ in_collection: inCollection }).eq('user_id', userId).in('id', ids)
         .select('id').returns<{ id: string }[]>()

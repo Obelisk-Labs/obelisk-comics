@@ -15,6 +15,8 @@ export interface Comic {
   currentPage: number
   readingSettings?: ComicReadingSettings
   cloudId?: string
+  cloudTitle?: string
+  titleDirty?: boolean
   ownerId?: string
   sharedFor?: string
   collectionId?: string
