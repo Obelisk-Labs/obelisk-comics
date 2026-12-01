@@ -3,16 +3,18 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { AccountPage } from './AccountPage'
 import { UpdateNotice, useAppUpdate } from './AppUpdate'
 import { ComicMenu } from './ComicMenu'
-import { ComicButton, ComicProgress, ComicTile, Cover, SyncBadge } from './ComicTile'
+import { ComicButton, ComicProgress, ComicTile, Cover, OwnedCollectionBadge, SyncBadge } from './ComicTile'
 import { CloudSettings } from './cloud/CloudSettings'
 import { CollectionInvite } from './cloud/CollectionInvite'
 import { CollectionSettings } from './cloud/CollectionSettings'
 import { OpenComic } from './cloud/OpenComic'
-import { retryCloud, useCloudLibrary, wakeCloud } from './cloud/library'
+import { canSelectForCollection, retryCloud, setCollectionComics, useCloudLibrary, wakeCloud } from './cloud/library'
+import { cloudError } from './cloud/storage'
 import { clearLibrary, listComics, type Comic } from './db'
 import { Icon } from './Icon'
 import { importComics } from './importComics'
 import { supabase } from './lib/supabase'
+import { readRoute } from './readRoute'
 import { Settings } from './Settings'
 
 const filters = [
@@ -25,16 +27,6 @@ const filters = [
 function comicStatus(comic: Comic) {
   if (comic.lastReadAt === null) return 'new'
   return (comic.finished ?? comic.currentPage + 1 === comic.pageCount) ? 'finished' : 'reading'
-}
-
-function readRoute(hash = window.location.hash) {
-  const match = /^#\/read\/([^/]+)$/.exec(hash)
-  if (!match) return null
-  try {
-    return decodeURIComponent(match[1])
-  } catch {
-    return null
-  }
 }
 
 function subscribeToRoute(listener: () => void) {
@@ -76,16 +68,21 @@ export function App() {
   const [clearing, setClearing] = useState(false)
   const visit = useRef<{ triggerId: string; scrollTop: number } | null>(null)
   const [allComics, setComics] = useState<Comic[]>()
+  const hash = useSyncExternalStore(subscribeToRoute, () => window.location.hash)
+  const readingId = readRoute(hash)
   const cloud = useCloudLibrary()
   const comics = allComics?.filter(comic => !comic.deletePending && !cloud.unavailableShared?.has(comic.id) &&
-    (comic.sharedFor ? comic.sharedFor === cloud.ownerId : comic.fileDownloaded !== false || comic.ownerId === cloud.ownerId))
+    (comic.sharedFor ? comic.sharedFor === cloud.ownerId &&
+      (comic.inCollection !== false || (readingId === comic.id && cloud.finishingSharedId === comic.id)) :
+      comic.fileDownloaded !== false || comic.ownerId === cloud.ownerId))
   const [databaseError, setDatabaseError] = useState(false)
   const [filter, setFilter] = useState<(typeof filters)[number]['id']>('all')
   const [collectionFilter, setCollectionFilter] = useState<string>()
+  const [selection, setSelection] = useState<string[]>()
+  const [collectionBusy, setCollectionBusy] = useState(false)
+  const [collectionError, setCollectionError] = useState('')
   const [progress, setProgress] = useState<{ done: number; total: number }>()
   const [report, setReport] = useState<Awaited<ReturnType<typeof importComics>>>()
-  const hash = useSyncExternalStore(subscribeToRoute, () => window.location.hash)
-  const readingId = readRoute(hash)
   const settingsPage = hash === '#/settings'
   const accountPage = supabase && hash === '#/account'
   const [menu, setMenu] = useState<Comic>()
@@ -97,10 +94,12 @@ export function App() {
   const searchButton = useRef<HTMLButtonElement>(null)
   const composing = useRef(false)
   const heading = useRef<HTMLHeadingElement>(null)
+  const selectButton = useRef<HTMLButtonElement>(null)
   const page = accountPage ? 'account' : settingsPage ? 'settings' : 'library'
+  const selecting = !!selection && !!cloud.ownerId && page === 'library' && !readingId
   const previousPage = useRef(page)
   const update = useAppUpdate()
-  const updatesBlocked = !!progress || clearing
+  const updatesBlocked = !!progress || clearing || collectionBusy
   const libraryReady = comics !== undefined || databaseError
 
   useEffect(() => {
@@ -116,6 +115,11 @@ export function App() {
       setMenu(undefined)
     }
   }, [menu, cloud.ownerId, cloud.unavailableShared])
+
+  useEffect(() => {
+    setSelection(undefined)
+    setCollectionError('')
+  }, [cloud.ownerId])
 
   useEffect(() => {
     if (libraryReady) document.getElementById('startup-splash')?.dispatchEvent(new window.Event('app-ready'))
@@ -198,6 +202,37 @@ export function App() {
     window.history.replaceState({ fromLibrary: true }, '')
   }
 
+  function beginSelection() {
+    setCollectionFilter(undefined)
+    setFilter('all')
+    setCollectionError('')
+    setSelection([])
+    if (settingsPage) window.location.hash = '/'
+  }
+
+  function endSelection() {
+    setSelection(undefined)
+    setCollectionError('')
+    requestAnimationFrame(() => selectButton.current?.focus())
+  }
+
+  function toggleSelected(id: string) {
+    setSelection(ids => ids?.includes(id) ? ids.filter(item => item !== id) : [...(ids ?? []), id])
+  }
+
+  async function changeSelection(ids: string[], inCollection: boolean) {
+    setCollectionBusy(true)
+    setCollectionError('')
+    try {
+      await setCollectionComics(ids, inCollection)
+      endSelection()
+    } catch (error) {
+      setCollectionError(cloudError(error, 'коллекции'))
+    } finally {
+      setCollectionBusy(false)
+    }
+  }
+
   function backToLibrary() {
     if (readRoute() !== readingId) return
     if (window.history.state?.fromLibrary) window.history.back()
@@ -232,7 +267,12 @@ export function App() {
     }
   }
   const selectedCollection = collectionFilter && collectionFilters.has(collectionFilter) ? collectionFilter : undefined
-  const scopedComics = selectedCollection ? comics?.filter(comic => comic.collectionId === selectedCollection) : comics
+  const scopedComics = selecting ? comics?.filter(comic => !comic.sharedFor && (!comic.ownerId || comic.ownerId === cloud.ownerId)) :
+    selectedCollection ? comics?.filter(comic => comic.collectionId === selectedCollection) : comics
+  const ownedInCollection = new Set(comics?.filter(comic => comic.inCollection && canSelectForCollection(comic, cloud.ownerId))
+    .map(comic => comic.cloudId)).size
+  const selectedIds = comics?.filter(comic => selection?.includes(comic.id) && canSelectForCollection(comic, cloud.ownerId))
+    .map(comic => comic.id) ?? []
   const pendingRequests = cloud.collections?.incoming.filter(request => request.status === 'pending').length ?? 0
   const visibleComics = scopedComics?.filter(comic => (
     (filter === 'all' || comicStatus(comic) === filter) && (!normalizedQuery || normalizeTitle(comic.title).includes(normalizedQuery))
@@ -257,10 +297,12 @@ export function App() {
   </>
 
   return <>
-    <div className="app tabbed-app" ref={scrollRegion}>
+    <div className={selecting ? 'app tabbed-app selecting' : 'app tabbed-app'} ref={scrollRegion}>
       <header className="library-header">
         <h1 ref={heading} tabIndex={-1} id={settingsPage ? 'settings-title' : 'library-title'}>{settingsPage ? 'Настройки' : 'Библиотека'}</h1>
         {!settingsPage && <div className="library-actions">
+          {cloud.ownerId && <button ref={selectButton} className="pill" type="button" aria-pressed={selecting}
+            onClick={beginSelection} disabled={selecting || databaseError}>Выбрать</button>}
           <button ref={searchButton} className="icon-button" type="button" aria-label={searchOpen ? 'Закрыть поиск' : 'Поиск'}
             aria-expanded={searchOpen} aria-controls="library-search" onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)}>
             <Icon name={searchOpen ? 'close' : 'search'} />
@@ -275,13 +317,14 @@ export function App() {
 
       {settingsPage ? <Settings notices={notices} comicCount={comics?.length} importing={!!progress || !!cloud.uploadId}
         cloudPanel={cloud.ownerId && <>
-          <CollectionSettings key={cloud.ownerId} catalog={cloud.collections} error={cloud.collectionError} />
+          <CollectionSettings key={cloud.ownerId} catalog={cloud.collections} error={cloud.collectionError}
+            comicCount={ownedInCollection} onSelect={beginSelection} />
           <CloudSettings key={'cloud-' + cloud.ownerId} comics={allComics ?? []} ownerId={cloud.ownerId}
             usedBytes={cloud.usedBytes} error={cloud.error} />
         </>}
         clearing={clearing} restarting={update.restarting} onClear={eraseLibrary} /> : <main className="library" aria-labelledby="library-title">
         {notices}
-        {cloud.ownerId && cloud.collections && <CollectionInvite key={cloud.ownerId} ownerId={cloud.ownerId}
+        {!selecting && cloud.ownerId && cloud.collections && <CollectionInvite key={cloud.ownerId} ownerId={cloud.ownerId}
           catalog={cloud.collections} onDismiss={() => heading.current?.focus()} />}
         <div className="library-search" id="library-search" role="search" hidden={!searchOpen}>
           <input ref={searchInput} type="search" aria-label="Поиск по названию" placeholder="Название комикса"
@@ -315,7 +358,7 @@ export function App() {
               {label}
             </button>
           ))}
-          {Array.from(collectionFilters, ([id, title]) =>
+          {!selecting && Array.from(collectionFilters, ([id, title]) =>
             <button key={id} type="button" className="pill collection-filter" aria-pressed={selectedCollection === id}
               onClick={() => { setCollectionFilter(id); setFilter('all') }}>{title}</button>
           )}
@@ -336,12 +379,13 @@ export function App() {
           )}
         </div>
 
-        {latest && !normalizedQuery && (
+        {!selecting && latest && !normalizedQuery && (
           <section className="continue-section" aria-labelledby="continue-title">
             <h2 id="continue-title">Продолжить</h2>
             <ComicButton id="continue-comic" className="continue-card" comic={latest} onOpen={openComic} onMenu={setMenu}>
               <span className="continue-cover">
                 <Cover comic={latest} />
+                {latest.inCollection && canSelectForCollection(latest, cloud.ownerId) && <OwnedCollectionBadge />}
                 <SyncBadge comic={latest} progress={cloud.uploadId === latest.id ? cloud.uploadProgress : undefined} />
               </span>
               <span className="continue-details">
@@ -362,13 +406,28 @@ export function App() {
           ) : (
             <ul className="comic-grid" aria-label={normalizedQuery ? 'Результаты поиска' : 'Комиксы'}>
               {visibleComics.map(comic => <ComicTile key={comic.id} comic={comic} onOpen={openComic} onMenu={setMenu}
+                showCollectionBadge={comic.inCollection === true && canSelectForCollection(comic, cloud.ownerId)}
+                selection={selecting ? { checked: selectedIds.includes(comic.id),
+                  disabled: collectionBusy || !canSelectForCollection(comic, cloud.ownerId), onChange: () => toggleSelected(comic.id) } : undefined}
                 uploadProgress={cloud.uploadId === comic.id ? cloud.uploadProgress : undefined} />)}
             </ul>
           )}
       </main>}
     </div>
 
-    <nav className="tab-bar" aria-label="Разделы приложения">
+    {selecting ? <section className="collection-selection-bar" aria-label="Действия с выбранными комиксами" aria-busy={collectionBusy}>
+      <div className="collection-selection-status">
+        <p role="status">Выбрано: {selectedIds.length}</p>
+        <button className="pill" type="button" onClick={endSelection} disabled={collectionBusy}>Отмена</button>
+      </div>
+      {collectionError && <p className="settings-detail" role="alert">{collectionError}</p>}
+      <div className="collection-selection-actions">
+        <button className="pill" type="button" disabled={!selectedIds.length || collectionBusy}
+          onClick={() => void changeSelection(selectedIds, true)}>Добавить в коллекцию</button>
+        <button className="pill" type="button" disabled={!selectedIds.length || collectionBusy}
+          onClick={() => void changeSelection(selectedIds, false)}>Убрать из коллекции</button>
+      </div>
+    </section> : <nav className="tab-bar" aria-label="Разделы приложения">
       <div className="tab-bar-items">
         <a className="tab" href="#/" aria-current={!settingsPage ? 'page' : undefined}>
           <Icon name="library" />
@@ -387,7 +446,7 @@ export function App() {
           </>}
         </a>
       </div>
-    </nav>
+    </nav>}
 
     {menu && !settingsPage && (!menu.sharedFor || comics?.some(comic => comic.id === menu.id)) &&
       <ComicMenu comic={allComics?.find(comic => comic.id === menu.id) ?? menu}

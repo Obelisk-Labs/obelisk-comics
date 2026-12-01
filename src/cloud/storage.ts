@@ -132,9 +132,15 @@ export function supabaseStorage(client: SupabaseClient, projectUrl: string, toke
       options.onProgress(file.size)
     },
     async downloadFile(path, onProgress) {
-      const response = check(await fetch(await signedUrl(path), { signal }))
-      if (!onProgress || !response.body) return response.blob()
-      const stream = response.body.getReader()
+      const request = bucket.download(path, {}, { cache: 'no-store', signal })
+      if (!onProgress) {
+        const { data, error } = await request
+        if (error) throw error
+        return data
+      }
+      const { data, error } = await request.asStream()
+      if (error) throw error
+      const stream = data.getReader()
       const chunks: BlobPart[] = []
       let received = 0
       try {
@@ -151,7 +157,7 @@ export function supabaseStorage(client: SupabaseClient, projectUrl: string, toke
       } finally {
         stream.releaseLock()
       }
-      return new Blob(chunks, { type: response.headers.get('content-type') ?? archiveMime })
+      return new Blob(chunks, { type: archiveMime })
     },
     async deleteFile(paths) {
       const { error } = await bucket.remove(paths)

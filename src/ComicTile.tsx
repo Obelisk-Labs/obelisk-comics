@@ -30,6 +30,12 @@ export function SyncBadge({ comic, progress }: { comic: Comic; progress?: number
   </span>
 }
 
+export function OwnedCollectionBadge() {
+  return <span className="owned-collection-badge" role="img" aria-label="В коллекции" title="В коллекции">
+    <Icon name="people" />
+  </span>
+}
+
 export function ComicProgress({ comic }: { comic: Comic }) {
   const value = comic.lastReadAt === null ? 0 : comic.currentPage + 1
   return <progress className="comic-progress" aria-label="Прогресс чтения" value={value} max={comic.pageCount} />
@@ -95,24 +101,39 @@ export function ComicButton({ comic, onOpen, onMenu, id, className, children }: 
   )
 }
 
-export function ComicTile({ comic, onOpen, onMenu, uploadProgress }: TileProps & { uploadProgress?: number }) {
+export function ComicTile({ comic, onOpen, onMenu, uploadProgress, showCollectionBadge, selection }: TileProps & {
+  uploadProgress?: number
+  showCollectionBadge: boolean
+  selection?: { checked: boolean; disabled: boolean; onChange: () => void }
+}) {
+  const content = <>
+    <span className="comic-cover">
+      <Cover comic={comic} lazy />
+      <span className="format-badge">{comic.format}</span>
+      {comic.sharedFor && <span className="collection-badge">Из коллекции</span>}
+      {showCollectionBadge && <OwnedCollectionBadge />}
+      <SyncBadge comic={comic} progress={uploadProgress} />
+      <ComicProgress comic={comic} />
+    </span>
+    <span className="comic-title">{comic.title}</span>
+    <span className="comic-meta">{comic.pageCount} стр.</span>
+    {comic.syncStatus === 'too_large' && <span className="comic-meta">Только на этом устройстве</span>}
+  </>
   return (
     <li className="comic-tile">
-      <ComicButton id={`comic-${comic.id}`} className="comic-open" comic={comic} onOpen={onOpen} onMenu={onMenu}>
-        <span className="comic-cover">
-          <Cover comic={comic} lazy />
-          <span className="format-badge">{comic.format}</span>
-          {comic.sharedFor && <span className="collection-badge">Из коллекции</span>}
-          <SyncBadge comic={comic} progress={uploadProgress} />
-          <ComicProgress comic={comic} />
-        </span>
-        <span className="comic-title">{comic.title}</span>
-        <span className="comic-meta">{comic.pageCount} стр.</span>
-        {comic.syncStatus === 'too_large' && <span className="comic-meta">Только на этом устройстве</span>}
-      </ComicButton>
-      <button className="icon-button comic-more" type="button" aria-label={`Действия: ${comic.title}`} aria-haspopup="dialog" onClick={() => onMenu(comic)}>
-        <Icon name="more" />
-      </button>
+      {selection ? <div className="comic-open comic-select">
+        {content}
+        <label className="comic-select-target" htmlFor={`select-${comic.id}`} aria-hidden="true" />
+        <input type="checkbox" className="comic-select-box" id={`select-${comic.id}`} aria-label={`Выбрать: ${comic.title}`}
+          checked={selection.checked} disabled={selection.disabled} onChange={selection.onChange} />
+      </div> : <>
+        <ComicButton id={`comic-${comic.id}`} className="comic-open" comic={comic} onOpen={onOpen} onMenu={onMenu}>
+          {content}
+        </ComicButton>
+        <button className="icon-button comic-more" type="button" aria-label={`Действия: ${comic.title}`} aria-haspopup="dialog" onClick={() => onMenu(comic)}>
+          <Icon name="more" />
+        </button>
+      </>}
     </li>
   )
 }

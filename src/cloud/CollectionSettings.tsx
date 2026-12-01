@@ -5,7 +5,12 @@ import { cloudError } from './storage'
 
 const requestDate = new Intl.DateTimeFormat('ru', { dateStyle: 'medium' })
 
-export function CollectionSettings({ catalog, error }: { catalog?: CollectionCatalog; error?: string }) {
+export function CollectionSettings({ catalog, error, comicCount, onSelect }: {
+  catalog?: CollectionCatalog
+  error?: string
+  comicCount: number
+  onSelect: () => void
+}) {
   const [draft, setDraft] = useState<{ title: string; description: string }>()
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
@@ -64,6 +69,8 @@ export function CollectionSettings({ catalog, error }: { catalog?: CollectionCat
       </button>
     </form>}
     {actionError && !revoking && <p role="alert">{actionError}</p>}
+    <p className="settings-detail">В коллекции: {comicCount} комиксов</p>
+    <button className="pill" type="button" onClick={onSelect}>Выбрать комиксы</button>
     {catalog?.mine && <>
       <h3>Запросы на доступ</h3>
       {!pending.length ? <p className="settings-detail">Новых запросов нет.</p> :

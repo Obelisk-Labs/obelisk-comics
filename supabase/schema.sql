@@ -12,6 +12,7 @@ create table if not exists public.comics (
   created_at timestamptz not null default now(),
   unique (user_id, sha256)
 );
+alter table public.comics add column if not exists in_collection boolean default false;
 
 create table if not exists public.reading_progress (
   user_id uuid not null default auth.uid() references auth.users on delete cascade,
@@ -23,8 +24,8 @@ create table if not exists public.reading_progress (
 );
 
 -- ===== Коллекции и доступ =====
--- Одна коллекция на владельца. Одобрение открывает чтение его облачной библиотеки
--- и файлов в папке владельца. Прогресс хранится по (user_id, comic_id) читателя.
+-- Одна коллекция на владельца. Одобрение открывает выбранные им комиксы.
+-- Прогресс хранится по (user_id, comic_id) читателя.
 create table if not exists public.collections (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null unique default auth.uid() references auth.users on delete cascade,
@@ -59,13 +60,30 @@ returns boolean language sql stable security definer set search_path = '' as $$
     );
 $$;
 
+create or replace function public.can_read_comic(p_object_name text)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.comics c
+    where c.id = substring(p_object_name from '/([[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12})/')::uuid
+      and c.in_collection is true
+      and p_object_name in (
+        c.user_id::text || '/' || c.id::text || '/file.cbz',
+        c.user_id::text || '/' || c.id::text || '/cover.jpg'
+      )
+      and public.can_read_library(c.user_id)
+  );
+$$;
+
 -- ===== Правила: комиксы =====
 drop policy if exists "own comics" on public.comics;
 drop policy if exists "comics read" on public.comics;
 drop policy if exists "comics insert" on public.comics;
 drop policy if exists "comics update" on public.comics;
 drop policy if exists "comics delete" on public.comics;
-create policy "comics read" on public.comics for select using (public.can_read_library(user_id));
+create policy "comics read" on public.comics for select using (
+  user_id = (select auth.uid())
+  or (in_collection is true and public.can_read_library(user_id))
+);
 create policy "comics insert" on public.comics for insert with check ((select auth.uid()) = user_id);
 create policy "comics update" on public.comics for update using ((select auth.uid()) = user_id);
 create policy "comics delete" on public.comics for delete using ((select auth.uid()) = user_id);
@@ -118,7 +136,10 @@ drop policy if exists "own files insert" on storage.objects;
 drop policy if exists "own files update" on storage.objects;
 drop policy if exists "own files delete" on storage.objects;
 create policy "library files read" on storage.objects for select using (
-  bucket_id = 'comics' and public.can_read_library(((storage.foldername(name))[1])::uuid)
+  bucket_id = 'comics' and (
+    (storage.foldername(name))[1] = (select auth.uid())::text
+    or public.can_read_comic(name)
+  )
 );
 create policy "own files insert" on storage.objects for insert
   with check (bucket_id = 'comics' and (storage.foldername(name))[1] = (select auth.uid())::text);

@@ -461,6 +461,19 @@ h2 {
 .comic-tile .comic-title { font-size: 0.875rem; }
 .comic-meta { color: var(--muted); font-size: 0.75rem; }
 
+.comic-select-target { position: absolute; inset: 0; cursor: pointer; }
+.comic-select:has(input:disabled) .comic-select-target { cursor: default; }
+.comic-select-box {
+  position: absolute;
+  inset: 12px 12px auto auto;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.comic-select:has(input:checked) .comic-cover { outline: 2px solid var(--accent); }
+.comic-select:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+
 .format-badge, .collection-badge {
   position: absolute;
   inset: 8px auto auto 4px;
@@ -592,6 +605,30 @@ progress::-moz-progress-bar { background: var(--accent); }
 .collection-requests { margin: 0; padding: 0; list-style: none; }
 .collection-requests li { display: grid; gap: 6px; padding-top: 12px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .collection-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.collection-selection-bar {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 2;
+  max-width: 40rem;
+  margin-inline: auto;
+  display: grid;
+  gap: 8px;
+  padding: 8px max(16px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.collection-selection-bar p { margin: 0; }
+.collection-selection-status { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.collection-selection-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.tabbed-app.selecting {
+  --tab-bar-clearance: calc(132px + env(safe-area-inset-bottom));
+}
+.tabbed-app.selecting:has(+ .collection-selection-bar [role='alert']) {
+  --tab-bar-clearance: calc(180px + env(safe-area-inset-bottom));
+}
+.collection-switch { display: flex; align-items: center; justify-content: space-between; min-height: 44px; margin-top: 8px; }
+.collection-switch input { width: 22px; height: 22px; margin: 0 8px; accent-color: var(--accent); }
 
 .comic-menu {
   width: min(100% - 24px, 32rem);
@@ -975,7 +1012,7 @@ html:has(.reader-viewport) {
   .tab[aria-current='page'] { color: LinkText; }
 }
 
-.cloud-badge {
+.cloud-badge, .owned-collection-badge {
   position: absolute;
   right: 4px;
   bottom: 8px;
@@ -988,6 +1025,8 @@ html:has(.reader-viewport) {
   color: var(--text);
 }
 
-.cloud-badge svg { width: 16px; height: 16px; }
+.owned-collection-badge { right: auto; left: 4px; color: var(--accent); }
+.cloud-badge svg, .owned-collection-badge svg { width: 16px; height: 16px; }
+.owned-collection-badge svg { color: inherit; }
 .cloud-download { display: grid; width: min(80vw, 24rem); gap: 12px; text-align: center; }
 .cloud-settings button { text-align: start; }

@@ -4,6 +4,7 @@ const iconPaths = {
   close: 'M6 6l12 12M18 6L6 18',
   library: 'M4 4h4v16H4zM8 4h4v16H8zM14 5l4-1 3 15-4 1z',
   folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  people: 'M12 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0ZM2 20v-1a6.5 6.5 0 0 1 13 0v1M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 4 5v1',
   settings: 'M5 5v14M12 5v14M19 5v14M3 9h4M10 15h4M17 11h4',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   back: 'M15 5l-7 7 7 7',

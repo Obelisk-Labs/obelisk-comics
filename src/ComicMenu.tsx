@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { db, deleteComic, evictComic, type Comic } from './db'
-import { downloadComic, queueCloudDeletion } from './cloud/library'
+import { canSelectForCollection, downloadComic, queueCloudDeletion, setCollectionComics } from './cloud/library'
 import { cloudError } from './cloud/storage'
 
 type Removal = 'local' | 'device' | 'everywhere'
@@ -20,6 +20,8 @@ export function ComicMenu({ comic, ownerId, onClose }: {
   const cloud = !!comic.cloudId
   const owns = cloud && !comic.sharedFor && !!ownerId && ownerId === comic.ownerId
   const canDownload = owns || (!!comic.sharedFor && comic.sharedFor === ownerId)
+  const canShowCollection = !!ownerId && !comic.sharedFor && (!comic.ownerId || comic.ownerId === ownerId)
+  const canSetCollection = canSelectForCollection(comic, ownerId)
 
   useEffect(() => {
     dialog.current?.showModal()
@@ -58,6 +60,18 @@ export function ComicMenu({ comic, ownerId, onClose }: {
     }
   }
 
+  async function toggleCollection(checked: boolean) {
+    setBusy(true)
+    setError('')
+    try {
+      await setCollectionComics([comic.id], checked)
+    } catch (error) {
+      setError(cloudError(error, 'коллекции'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const description = confirm === 'device' ? 'Страницы будут удалены с этого устройства. Комикс останется в облаке.' :
     confirm === 'everywhere' ? 'Комикс будет удалён из облачной библиотеки и с этого устройства.' :
       'Комикс и его прогресс чтения будут удалены с этого устройства.'
@@ -71,6 +85,14 @@ export function ComicMenu({ comic, ownerId, onClose }: {
   >
     <h2 id="menu-title">{confirm ? 'Удалить комикс?' : comic.title}</h2>
     {confirm && <p>{description}</p>}
+    {!confirm && canShowCollection && <>
+      <label className="collection-switch">В коллекции
+        <input type="checkbox" role="switch" checked={comic.inCollection === true} disabled={!canSetCollection || busy}
+          aria-describedby={!canSetCollection ? 'collection-menu-hint' : undefined}
+          onChange={event => void toggleCollection(event.currentTarget.checked)} />
+      </label>
+      {!canSetCollection && <p className="settings-detail" id="collection-menu-hint">Сначала загрузите в облако</p>}
+    </>}
     {(error || comic.syncError) && <p role="alert">{error || comic.syncError}</p>}
     {progress !== undefined && <progress aria-label="Загрузка комикса" value={progress} max={1} />}
     <div className="menu-actions">

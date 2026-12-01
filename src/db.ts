@@ -19,6 +19,7 @@ export interface Comic {
   sharedFor?: string
   collectionId?: string
   collectionTitle?: string
+  inCollection?: boolean
   syncStatus: SyncStatus
   fileDownloaded: boolean
   sha256?: string

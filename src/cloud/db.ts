@@ -11,6 +11,7 @@ export interface CloudComic {
   file_path: string
   cover_path: string | null
   created_at: string
+  in_collection: boolean | null
 }
 
 export interface CloudProgress {
@@ -122,6 +123,12 @@ export function cloudDatabase(client: SupabaseClient, userId: string) {
     async insert(comic: Omit<CloudComic, 'user_id'>) {
       const { error } = await comics().insert({ ...comic, user_id: userId })
       if (error) throw error
+    },
+    async setInCollection(ids: string[], inCollection: boolean) {
+      const { data, error } = await comics().update({ in_collection: inCollection }).eq('user_id', userId).in('id', ids)
+        .select('id').returns<{ id: string }[]>()
+      if (error) throw error
+      return data.map(row => row.id)
     },
     async remove(id: string) {
       const { error } = await comics().delete().eq('user_id', userId).eq('id', id)
